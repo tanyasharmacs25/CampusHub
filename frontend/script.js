@@ -2,7 +2,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const $ = id => document.getElementById(id);
 
-    const API = "http://localhost:8080/api";
+    const API = ["localhost", "127.0.0.1"].includes(window.location.hostname)
+        ? "http://localhost:8080/api"
+        : "https://campushub-backend-r6so.onrender.com/api";
 
     const sidebar = $("sidebar");
     const menuToggle = $("menuToggle");
@@ -144,7 +146,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const timeout = setTimeout(
             () => controller.abort(),
-            20000
+            180000
         );
 
         try {
