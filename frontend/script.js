@@ -410,7 +410,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         setAuthBusy(true);
 
-        setAuthMessage("Signing in…");
+        setAuthMessage("Connecting to server... The first request may take up to 3 minutes. Please wait.");
 
         try {
 
