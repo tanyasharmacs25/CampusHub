@@ -1,0 +1,3037 @@
+document.addEventListener("DOMContentLoaded", () => {
+
+    const $ = id => document.getElementById(id);
+
+    const API = "http://localhost:8080/api";
+
+    const sidebar = $("sidebar");
+    const menuToggle = $("menuToggle");
+    const sidebarClose = $("sidebarClose");
+    const sidebarOverlay = $("sidebarOverlay");
+
+    const taskForm = $("taskForm");
+    const taskInput = $("taskInput");
+    const taskPriority = $("taskPriority");
+    const taskList = $("taskList");
+    const taskSearch = $("taskSearch");
+    const taskFilter = $("taskFilter");
+    const taskPriorityFilter = $("taskPriorityFilter");
+
+    const studyForm = $("studyForm");
+    const sessionList = $("sessionList");
+
+    const notesArea = $("notesArea");
+    const saveMessage = $("saveMessage");
+
+    const exportDataBtn = $("exportDataBtn");
+    const importDataBtn = $("importDataBtn");
+    const importFileInput = $("importFileInput");
+    const clearDataBtn = $("clearDataBtn");
+    const backupMessage = $("backupMessage");
+
+    let tasks = [];
+    let sessions = [];
+
+    // =========================================
+    // AUTHENTICATION
+    // =========================================
+
+    const workspace = $("workspace");
+    const authScreen = $("authScreen");
+    const loginForm = $("loginForm");
+    const registerForm = $("registerForm");
+    const authMessage = $("authMessage");
+
+    let currentUser = null;
+    let token = null;
+    let sessionTimer = null;
+    let authBusy = false;
+    let ending = false;
+    let mutationBusy = false;
+    let notesTimer = null;
+    let lastSavedNote = "";
+    let noteQueue = Promise.resolve(true);
+
+    const pendingRequests = new Set();
+
+    function setAuthMessage(message, error = false) {
+        authMessage.textContent = message;
+        authMessage.classList.toggle("auth-error", error);
+    }
+
+    function showAuthForm(register = false) {
+
+        loginForm.hidden = register;
+        registerForm.hidden = !register;
+
+        $("authHeading").textContent = register
+            ? "Create your account"
+            : "Welcome back";
+
+        $("authDescription").textContent = register
+            ? "Create an account to keep your study data private."
+            : "Sign in to your personal study workspace.";
+
+        setAuthMessage("");
+    }
+
+    function setAuthBusy(busy) {
+
+        authBusy = busy;
+
+        authScreen.querySelectorAll("input, button").forEach(el => {
+            el.disabled = busy;
+        });
+    }
+
+    function endSession(message = "") {
+
+        if (ending) return;
+
+        ending = true;
+
+        token = null;
+        currentUser = null;
+
+        clearTimeout(sessionTimer);
+        clearTimeout(notesTimer);
+
+        pendingRequests.forEach(controller => controller.abort());
+
+        workspace.hidden = true;
+        workspace.inert = true;
+
+        tasks = [];
+        sessions = [];
+
+        notesArea.value = "";
+
+        taskList.replaceChildren();
+        sessionList.replaceChildren();
+
+        $("toastContainer").replaceChildren();
+
+        try {
+            sessionStorage.setItem(
+                "campushub_auth_notice",
+                message
+            );
+        } catch {}
+
+        location.reload();
+    }
+
+    // =========================================
+    // AUTHENTICATED API REQUESTS
+    // =========================================
+
+    async function request(
+        endpoint,
+        method = "GET",
+        body = null,
+        authenticated = true
+    ) {
+
+        const requestToken = token;
+
+        if (authenticated && (!requestToken || ending)) {
+            throw new Error("Sign in required.");
+        }
+
+        const controller = new AbortController();
+
+        pendingRequests.add(controller);
+
+        const timeout = setTimeout(
+            () => controller.abort(),
+            20000
+        );
+
+        try {
+
+            const headers = {
+                Accept: "application/json"
+            };
+
+            if (body !== null) {
+                headers["Content-Type"] = "application/json";
+            }
+
+            if (authenticated) {
+                headers.Authorization = "Bearer " + requestToken;
+            }
+
+            const response = await fetch(API + endpoint, {
+
+                method,
+                headers,
+                signal: controller.signal,
+                cache: "no-store",
+
+                ...(body !== null
+                    ? { body: JSON.stringify(body) }
+                    : {})
+
+            });
+
+            if (authenticated &&
+                (ending || token !== requestToken)) {
+
+                throw new Error("Session ended.");
+            }
+
+            if (authenticated && response.status === 401) {
+
+                endSession(
+                    "Your session expired. Please sign in again. Unsaved changes may have been lost."
+                );
+
+                throw new Error("Session expired.");
+            }
+
+            if (!response.ok) {
+
+                const error = new Error(
+                    "Request failed (HTTP " +
+                    response.status +
+                    ")."
+                );
+
+                error.status = response.status;
+
+                throw error;
+            }
+
+            if (response.status === 204) {
+                return null;
+            }
+
+            const data = await response.json();
+
+            if (authenticated &&
+                (ending || token !== requestToken)) {
+
+                throw new Error("Session ended.");
+            }
+
+            return data;
+
+        } finally {
+
+            clearTimeout(timeout);
+
+            pendingRequests.delete(controller);
+        }
+    }
+
+    const apiRequest = (
+        endpoint,
+        method = "GET",
+        body = null
+    ) => request(endpoint, method, body, true);
+
+    // =========================================
+    // ACCOUNT-SPECIFIC TASK METADATA
+    // =========================================
+
+    function metadataKey() {
+
+        return "campushub_task_metadata:" +
+            API + ":" + currentUser.id;
+    }
+
+    function getTaskMetadata() {
+
+        if (!currentUser) return {};
+
+        try {
+
+            const parsed = JSON.parse(
+                localStorage.getItem(metadataKey()) || "{}"
+            );
+
+            return parsed && typeof parsed === "object"
+                ? parsed
+                : {};
+
+        } catch {
+
+            return {};
+        }
+    }
+
+    function saveTasks() {
+
+        if (!currentUser || ending) return;
+
+        const metadata = {};
+
+        for (const task of tasks) {
+
+            metadata[String(task.id)] = {
+
+                createdAt: task.createdAt || null,
+
+                completedAt: task.completed
+                    ? task.completedAt || null
+                    : null
+            };
+        }
+
+        try {
+
+            localStorage.setItem(
+                metadataKey(),
+                JSON.stringify(metadata)
+            );
+
+        } catch {}
+    }
+
+    function normalizeTask(task) {
+
+        const saved =
+            getTaskMetadata()[String(task.id)] || {};
+
+        const priority =
+            String(task.priority).toLowerCase();
+
+        return {
+
+            id: task.id,
+
+            name: String(task.name ?? ""),
+
+            completed: Boolean(task.completed),
+
+            priority: ["high", "medium", "low"].includes(priority)
+                ? priority
+                : "medium",
+
+            createdAt:
+                task.createdAt || saved.createdAt || null,
+
+            completedAt: task.completed
+                ? task.completedAt || saved.completedAt || null
+                : null
+        };
+    }
+
+    function normalizeSession(session) {
+
+        return {
+
+            id: session.id,
+            subject: String(session.subject ?? ""),
+            date: String(session.date ?? ""),
+            time: String(session.time ?? ""),
+            duration: Number(session.duration) || 0,
+            completed: Boolean(session.completed)
+
+        };
+    }
+
+    // =========================================
+    // LOAD ACCOUNT DATA FROM MYSQL
+    // =========================================
+
+    async function loadApplicationData() {
+
+        const [
+            remoteTasks,
+            remoteSessions,
+            remoteNotes
+        ] = await Promise.all([
+
+            apiRequest("/tasks"),
+            apiRequest("/sessions"),
+            apiRequest("/notes")
+
+        ]);
+
+        if (
+            !Array.isArray(remoteTasks) ||
+            !Array.isArray(remoteSessions) ||
+            !remoteNotes ||
+            (
+                remoteNotes.content != null &&
+                typeof remoteNotes.content !== "string"
+            )
+        ) {
+
+            throw new Error(
+                "Invalid data received from backend."
+            );
+        }
+
+        tasks = remoteTasks.map(normalizeTask);
+
+        sessions = remoteSessions.map(normalizeSession);
+
+        notesArea.value = remoteNotes.content ?? "";
+
+        lastSavedNote = notesArea.value;
+
+        saveMessage.textContent =
+            "Your notes are saved automatically to your account.";
+
+        saveTasks();
+
+        displayTasks();
+
+        displaySessions();
+    }
+
+    // =========================================
+    // LOGIN AND REGISTRATION NAVIGATION
+    // =========================================
+
+    $("showRegister").addEventListener(
+        "click",
+        () => showAuthForm(true)
+    );
+
+    $("showLogin").addEventListener(
+        "click",
+        () => showAuthForm(false)
+    );
+
+    // =========================================
+    // USER LOGIN
+    // =========================================
+
+    loginForm.addEventListener("submit", async event => {
+
+        event.preventDefault();
+
+        if (authBusy) return;
+
+        setAuthBusy(true);
+
+        setAuthMessage("Signing in…");
+
+        try {
+
+            const user = await request(
+                "/auth/login",
+                "POST",
+                {
+                    email: $("loginEmail").value.trim(),
+                    password: $("loginPassword").value
+                },
+                false
+            );
+
+            if (
+                !user ||
+                user.id == null ||
+                typeof user.name !== "string" ||
+                typeof user.email !== "string" ||
+                typeof user.token !== "string" ||
+                !user.token
+            ) {
+
+                throw new Error("Invalid login response.");
+            }
+
+            token = user.token;
+
+            currentUser = {
+                id: user.id,
+                name: user.name,
+                email: user.email
+            };
+
+            setAuthMessage("Loading your workspace…");
+
+            await loadApplicationData();
+
+            if (ending) return;
+
+            $("welcomeName").textContent =
+                "Welcome back, " + user.name + "! ✦";
+
+            $("profileName").textContent = user.name;
+
+            $("profileEmail").textContent = user.email;
+
+            $("profileAvatar").textContent =
+                user.name.trim().charAt(0).toUpperCase() || "S";
+
+            loginForm.reset();
+
+            registerForm.reset();
+
+            authScreen.hidden = true;
+
+            workspace.hidden = false;
+
+            workspace.inert = false;
+
+            window.scrollTo(0, 0);
+
+            sessionTimer = setTimeout(() => {
+
+                endSession(
+                    "Your session expired. Please sign in again. Unsaved changes may have been lost."
+                );
+
+            }, 3600000);
+
+            showToast("Signed in successfully.");
+
+        } catch (error) {
+
+            if (ending) return;
+
+            token = null;
+
+            currentUser = null;
+
+            tasks = [];
+
+            sessions = [];
+
+            notesArea.value = "";
+
+            $("loginPassword").value = "";
+
+            setAuthMessage(
+                error.status === 401
+                    ? "Incorrect email or password."
+                    : "Unable to sign in or load your data. Check that the backend is running and try again.",
+                true
+            );
+
+        } finally {
+
+            setAuthBusy(false);
+        }
+    });
+
+    // =========================================
+    // USER REGISTRATION
+    // =========================================
+
+    registerForm.addEventListener("submit", async event => {
+
+        event.preventDefault();
+
+        if (authBusy) return;
+
+        const name = $("registerName").value.trim();
+
+        const email = $("registerEmail").value.trim();
+
+        const password = $("registerPassword").value;
+
+        if (
+            !name ||
+            password.length < 8 ||
+            new TextEncoder().encode(password).length > 72
+        ) {
+
+            setAuthMessage(
+                "Enter a name and a password of at least 8 characters and no more than 72 UTF-8 bytes.",
+                true
+            );
+
+            return;
+        }
+
+        setAuthBusy(true);
+
+        setAuthMessage("Creating your account…");
+
+        try {
+
+            await request(
+                "/auth/register",
+                "POST",
+                { name, email, password },
+                false
+            );
+
+            registerForm.reset();
+
+            showAuthForm(false);
+
+            $("loginEmail").value = email;
+
+            setAuthMessage(
+                "Account created. Sign in to continue."
+            );
+
+            setAuthBusy(false);
+
+            $("loginPassword").focus();
+
+        } catch (error) {
+
+            setAuthMessage(
+                error.status === 409
+                    ? "An account with this email already exists."
+                    : "Registration failed. Check your details and backend connection.",
+                true
+            );
+
+        } finally {
+
+            setAuthBusy(false);
+        }
+    });
+
+    // =========================================
+    // USER LOGOUT
+    // =========================================
+
+    $("logoutBtn").addEventListener("click", async () => {
+
+        if (mutationBusy || ending) return;
+
+        mutationBusy = true;
+
+        workspace.inert = true;
+
+        clearTimeout(notesTimer);
+
+        await noteQueue;
+
+        if (notesArea.value !== lastSavedNote) {
+
+            await saveNotesToBackend();
+        }
+
+        if (ending) return;
+
+        if (
+            notesArea.value !== lastSavedNote &&
+            !confirm(
+                "Your latest note could not be saved. Sign out and discard the unsaved changes?"
+            )
+        ) {
+
+            mutationBusy = false;
+
+            workspace.inert = false;
+
+            return;
+        }
+
+        endSession("You have signed out.");
+    });
+
+    // Warn before closing with unsaved changes.
+
+    window.addEventListener("beforeunload", event => {
+
+        if (
+            !ending &&
+            token &&
+            (
+                mutationBusy ||
+                notesArea.value !== lastSavedNote
+            )
+        ) {
+
+            event.preventDefault();
+
+            event.returnValue = "";
+        }
+    });
+
+    // Prevent cached private dashboards after logout.
+
+    window.addEventListener("pagehide", () => {
+
+        workspace.hidden = true;
+
+        workspace.inert = true;
+
+        token = null;
+
+        currentUser = null;
+
+        clearTimeout(notesTimer);
+
+        clearTimeout(sessionTimer);
+
+        pendingRequests.forEach(
+            controller => controller.abort()
+        );
+    });
+
+    window.addEventListener("pageshow", event => {
+
+        if (event.persisted) {
+            location.reload();
+        }
+    });
+
+    // Prevent overlapping data modifications.
+
+    function runMutation(action) {
+
+        return async (...args) => {
+
+            if (args[0] instanceof Event) {
+                args[0].preventDefault();
+            }
+
+            if (mutationBusy || ending || !token) return;
+
+            mutationBusy = true;
+
+            workspace.inert = true;
+
+            try {
+
+                await action(...args);
+
+            } finally {
+
+                mutationBusy = false;
+
+                if (!ending && token) {
+                    workspace.inert = false;
+                }
+            }
+        };
+    }
+
+    // =========================================
+    // TOAST NOTIFICATIONS
+    // =========================================
+
+    function showToast(
+        message,
+        type = "success",
+        duration = 3000
+    ) {
+
+        const container = $("toastContainer");
+
+        if (!container) return;
+
+        const toast = document.createElement("div");
+
+        toast.className = `toast toast-${type}`;
+
+        const symbols = {
+            success: "✓",
+            error: "!",
+            info: "i"
+        };
+
+        const icon = document.createElement("span");
+
+        icon.className = "toast-icon";
+
+        icon.textContent = symbols[type] || "i";
+
+        const text = document.createElement("span");
+
+        text.className = "toast-text";
+
+        text.textContent = message;
+
+        const close = document.createElement("button");
+
+        close.type = "button";
+
+        close.className = "toast-close";
+
+        close.setAttribute(
+            "aria-label",
+            "Dismiss notification"
+        );
+
+        close.textContent = "×";
+
+        close.addEventListener(
+            "click",
+            () => dismissToast(toast)
+        );
+
+        toast.append(icon, text, close);
+
+        container.appendChild(toast);
+
+        requestAnimationFrame(
+            () => toast.classList.add("show")
+        );
+
+        toast._timeout = window.setTimeout(
+            () => dismissToast(toast),
+            duration
+        );
+    }
+
+    function dismissToast(toast) {
+
+        if (!toast || toast.classList.contains("hide")) {
+            return;
+        }
+
+        clearTimeout(toast._timeout);
+
+        toast.classList.remove("show");
+
+        toast.classList.add("hide");
+
+        toast.addEventListener(
+            "transitionend",
+            () => toast.remove(),
+            { once: true }
+        );
+
+        window.setTimeout(
+            () => toast.remove(),
+            350
+        );
+    }
+
+    // =========================================
+    // MOBILE NAVIGATION
+    // =========================================
+
+    function openSidebar() {
+
+        sidebar.classList.add("open");
+
+        sidebarOverlay.classList.add("show");
+
+        document.body.classList.add("menu-open");
+
+        menuToggle.setAttribute(
+            "aria-expanded",
+            "true"
+        );
+
+        menuToggle.setAttribute(
+            "aria-label",
+            "Close navigation"
+        );
+    }
+
+    function closeSidebar() {
+
+        sidebar.classList.remove("open");
+
+        sidebarOverlay.classList.remove("show");
+
+        document.body.classList.remove("menu-open");
+
+        menuToggle.setAttribute(
+            "aria-expanded",
+            "false"
+        );
+
+        menuToggle.setAttribute(
+            "aria-label",
+            "Open navigation"
+        );
+    }
+
+    menuToggle.addEventListener("click", () => {
+
+        sidebar.classList.contains("open")
+            ? closeSidebar()
+            : openSidebar();
+    });
+
+    sidebarClose.addEventListener(
+        "click",
+        closeSidebar
+    );
+
+    sidebarOverlay.addEventListener(
+        "click",
+        closeSidebar
+    );
+
+    document.addEventListener("keydown", event => {
+
+        if (event.key === "Escape") {
+            closeSidebar();
+        }
+    });
+
+    window.addEventListener("resize", () => {
+
+        if (window.innerWidth > 850) {
+            closeSidebar();
+        }
+    });
+
+    // =========================================
+    // DARK MODE
+    // =========================================
+
+    const themeToggle = $("themeToggle");
+
+    const themeIcon = $("themeIcon");
+
+    const themeText = $("themeText");
+
+    function applyTheme(theme) {
+
+        const dark = theme === "dark";
+
+        document.body.classList.toggle(
+            "dark-theme",
+            dark
+        );
+
+        themeIcon.textContent = dark ? "☀" : "☾";
+
+        themeText.textContent = dark
+            ? "Light Mode"
+            : "Dark Mode";
+
+        $("authThemeToggle").textContent = dark
+            ? "Light mode"
+            : "Dark mode";
+
+        themeToggle.setAttribute(
+            "aria-label",
+            dark
+                ? "Switch to light mode"
+                : "Switch to dark mode"
+        );
+    }
+
+    let savedTheme = "light";
+
+    try {
+
+        savedTheme =
+            localStorage.getItem("campushub_theme") || "light";
+
+    } catch {}
+
+    applyTheme(savedTheme);
+
+    themeToggle.addEventListener("click", () => {
+
+        savedTheme = document.body.classList.contains("dark-theme")
+            ? "light"
+            : "dark";
+
+        try {
+
+            localStorage.setItem(
+                "campushub_theme",
+                savedTheme
+            );
+
+        } catch {}
+
+        applyTheme(savedTheme);
+
+        showToast(
+            `${savedTheme === "dark" ? "Dark" : "Light"} mode enabled.`,
+            "info"
+        );
+    });
+
+    $("authThemeToggle").addEventListener(
+        "click",
+        () => themeToggle.click()
+    );
+
+    // =========================================
+    // SECURITY HELPER
+    // =========================================
+
+    function escapeHTML(value) {
+
+        return String(value).replace(/[&<>"']/g, char => ({
+
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;"
+
+        })[char]);
+    }
+
+    // =========================================
+    // DATE HELPERS
+    // =========================================
+
+    function getLocalDateString(date) {
+
+        return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    }
+
+    function getStartOfWeek(date = new Date()) {
+
+        const start = new Date(
+
+            date.getFullYear(),
+            date.getMonth(),
+            date.getDate()
+
+        );
+
+        const day = start.getDay();
+
+        start.setDate(
+            start.getDate() + (day === 0 ? -6 : 1 - day)
+        );
+
+        return start;
+    }
+
+    function getWeekDays() {
+
+        const monday = getStartOfWeek();
+
+        return Array.from({ length: 7 }, (_, i) => {
+
+            const date = new Date(monday);
+
+            date.setDate(monday.getDate() + i);
+
+            return date;
+        });
+    }
+
+    function isValidDate(value) {
+
+        if (
+            typeof value !== "string" ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(value)
+        ) {
+
+            return false;
+        }
+
+        const [year, month, day] =
+            value.split("-").map(Number);
+
+        const date = new Date(year, month - 1, day);
+
+        return (
+
+            year >= 1000 &&
+            date.getFullYear() === year &&
+            date.getMonth() === month - 1 &&
+            date.getDate() === day
+
+        );
+    }
+
+    function isDateInCurrentWeek(value) {
+
+        if (!isValidDate(value)) return false;
+
+        const start = getStartOfWeek();
+
+        const end = new Date(start);
+
+        end.setDate(end.getDate() + 7);
+
+        const [y, m, d] = value.split("-").map(Number);
+
+        const date = new Date(y, m - 1, d);
+
+        return date >= start && date < end;
+    }
+
+    // =========================================
+    // TASK MANAGEMENT
+    // =========================================
+
+    async function addTask(event) {
+
+        event.preventDefault();
+
+        const name = taskInput.value.trim();
+
+        const priority = taskPriority.value;
+
+        if (!name) {
+
+            showToast(
+                "Please enter a task name.",
+                "error"
+            );
+
+            taskInput.focus();
+
+            return;
+        }
+
+        const payload = {
+            name,
+            completed: false,
+            priority
+        };
+
+        try {
+
+            const created = await apiRequest(
+                "/tasks",
+                "POST",
+                payload
+            );
+
+            tasks.push({
+
+                ...created,
+
+                createdAt: new Date().toISOString(),
+
+                completedAt: null
+
+            });
+
+            taskForm.reset();
+
+            taskPriority.value = "medium";
+
+            saveTasks();
+
+            displayTasks();
+
+            showToast("Task added successfully.");
+
+        } catch (error) {
+
+            console.error(error);
+
+            showToast(
+                "Unable to add task. Please try again.",
+                "error"
+            );
+        }
+    }
+
+    async function toggleTask(id) {
+
+        const task = tasks.find(
+            item => String(item.id) === String(id)
+        );
+
+        if (!task) return;
+
+        const completed = !task.completed;
+
+        const payload = {
+            name: task.name,
+            completed,
+            priority: task.priority
+        };
+
+        try {
+
+            const updated = await apiRequest(
+                `/tasks/${id}`,
+                "PUT",
+                payload
+            );
+
+            const completedAt = completed
+                ? new Date().toISOString()
+                : null;
+
+            Object.assign(task, updated, {
+
+                createdAt: task.createdAt,
+
+                completedAt
+
+            });
+
+            saveTasks();
+
+            displayTasks();
+
+            showToast(
+                completed
+                    ? "Task marked as completed."
+                    : "Task moved back to pending."
+            );
+
+        } catch (error) {
+
+            console.error(error);
+
+            displayTasks();
+
+            showToast(
+                "Unable to update task.",
+                "error"
+            );
+        }
+    }
+
+    async function deleteTask(id) {
+
+        if (!confirm(
+            "Are you sure you want to delete this task?"
+        )) {
+
+            return;
+        }
+
+        try {
+
+            await apiRequest(
+                `/tasks/${id}`,
+                "DELETE"
+            );
+
+            tasks = tasks.filter(
+                task => String(task.id) !== String(id)
+            );
+
+            saveTasks();
+
+            displayTasks();
+
+            showToast("Task deleted.", "info");
+
+        } catch (error) {
+
+            console.error(error);
+
+            showToast(
+                "Unable to delete task.",
+                "error"
+            );
+        }
+    }
+
+    async function editTask(id) {
+
+        const task = tasks.find(
+            item => String(item.id) === String(id)
+        );
+
+        if (!task) return;
+
+        const name = prompt(
+            "Enter updated task name:",
+            task.name
+        );
+
+        if (name === null) return;
+
+        if (!name.trim()) {
+
+            showToast(
+                "Task name cannot be empty.",
+                "error"
+            );
+
+            return;
+        }
+
+        const priorityInput = prompt(
+            "Enter priority: high, medium, or low",
+            task.priority
+        );
+
+        if (priorityInput === null) return;
+
+        const priority =
+            priorityInput.trim().toLowerCase();
+
+        if (!["high", "medium", "low"].includes(priority)) {
+
+            showToast(
+                "Priority must be high, medium, or low.",
+                "error"
+            );
+
+            return;
+        }
+
+        try {
+
+            const payload = {
+                name: name.trim(),
+                completed: task.completed,
+                priority
+            };
+
+            const updated = await apiRequest(
+                `/tasks/${id}`,
+                "PUT",
+                payload
+            );
+
+            Object.assign(task, updated);
+
+            saveTasks();
+
+            displayTasks();
+
+            showToast("Task updated successfully.");
+
+        } catch (error) {
+
+            console.error(error);
+
+            displayTasks();
+
+            showToast(
+                "Unable to update task.",
+                "error"
+            );
+        }
+    }
+
+    // =========================================
+    // TASK SEARCH AND FILTERS
+    // =========================================
+
+    function getFilteredTasks() {
+
+        const term =
+            taskSearch.value.trim().toLowerCase();
+
+        return tasks.filter(task => {
+
+            return (
+
+                task.name.toLowerCase().includes(term) &&
+
+                (
+                    taskFilter.value === "all" ||
+
+                    (
+                        taskFilter.value === "completed" &&
+                        task.completed
+                    ) ||
+
+                    (
+                        taskFilter.value === "pending" &&
+                        !task.completed
+                    )
+                ) &&
+
+                (
+                    taskPriorityFilter.value === "all" ||
+                    task.priority === taskPriorityFilter.value
+                )
+
+            );
+        });
+    }
+
+    function displayTasks() {
+
+        taskList.innerHTML = "";
+
+        const filtered = getFilteredTasks();
+
+        if (!filtered.length) {
+
+            const hasTasks = tasks.length > 0;
+
+            taskList.innerHTML = `
+
+                <li class="empty-state">
+
+                    <div class="empty-state-icon">
+                        ${hasTasks ? "⌕" : "✓"}
+                    </div>
+
+                    <h3>
+                        ${hasTasks
+                            ? "No matching tasks found"
+                            : "Your task list is clear"}
+                    </h3>
+
+                    <p>
+                        ${hasTasks
+                            ? "Try another search or change your filters."
+                            : "Add your first task above and start making progress."}
+                    </p>
+
+                </li>
+            `;
+        }
+
+        filtered.forEach(task => {
+
+            const li = document.createElement("li");
+
+            li.className = "task-item";
+
+            li.innerHTML = `
+
+                <div class="task-left">
+
+                    <input
+                        type="checkbox"
+                        ${task.completed ? "checked" : ""}
+                        aria-label="Complete task"
+                    >
+
+                    <span class="task-name ${task.completed ? "completed" : ""}">
+                        ${escapeHTML(task.name)}
+                    </span>
+
+                </div>
+
+                <div class="task-meta">
+
+                    <span class="priority-badge priority-${task.priority}">
+                        ${task.priority} priority
+                    </span>
+
+                    <div class="task-actions">
+
+                        <button class="edit-btn" type="button">
+                            Edit
+                        </button>
+
+                        <button class="delete-btn" type="button">
+                            Delete
+                        </button>
+
+                    </div>
+
+                </div>
+            `;
+
+            li.querySelector("input").addEventListener(
+                "change",
+                () => runMutation(toggleTask)(task.id)
+            );
+
+            li.querySelector(".edit-btn").addEventListener(
+                "click",
+                () => runMutation(editTask)(task.id)
+            );
+
+            li.querySelector(".delete-btn").addEventListener(
+                "click",
+                () => runMutation(deleteTask)(task.id)
+            );
+
+            taskList.appendChild(li);
+        });
+
+        updateTaskStats();
+
+        updatePriorityOverview();
+
+        updateRecentActivity();
+
+        updateProductivityInsights();
+
+        updateWeeklyAnalytics();
+    }
+
+    // =========================================
+    // TASK STATISTICS
+    // =========================================
+
+    function updateTaskStats() {
+
+        const total = tasks.length;
+
+        const completed = tasks.filter(
+            task => task.completed
+        ).length;
+
+        const pending = total - completed;
+
+        const percent = total
+            ? Math.round(completed / total * 100)
+            : 0;
+
+        $("totalTasks").textContent = total;
+
+        $("completedTasks").textContent = completed;
+
+        $("pendingTasks").textContent = pending;
+
+        $("taskCount").textContent =
+            `${total} ${total === 1 ? "task" : "tasks"}`;
+
+        $("progressPercent").textContent =
+            `${percent}%`;
+
+        $("progressCompleted").textContent = completed;
+
+        $("progressRemaining").textContent = pending;
+
+        $("progressBar").style.width =
+            `${percent}%`;
+    }
+
+    function updatePriorityOverview() {
+
+        $("highPriorityCount").textContent =
+            tasks.filter(
+                task => task.priority === "high"
+            ).length;
+
+        $("mediumPriorityCount").textContent =
+            tasks.filter(
+                task => task.priority === "medium"
+            ).length;
+
+        $("lowPriorityCount").textContent =
+            tasks.filter(
+                task => task.priority === "low"
+            ).length;
+    }
+
+    // =========================================
+    // RECENT ACTIVITY
+    // =========================================
+
+    function updateRecentActivity() {
+
+        const list = $("recentActivityList");
+
+        list.innerHTML = "";
+
+        const recent = tasks
+
+            .filter(
+                task => task.completed && task.completedAt
+            )
+
+            .sort(
+                (a, b) =>
+                    new Date(b.completedAt) -
+                    new Date(a.completedAt)
+            )
+
+            .slice(0, 5);
+
+        if (!recent.length) {
+
+            list.innerHTML = `
+
+                <li class="activity-empty">
+                    No completed tasks yet. Finish a task and it will appear here.
+                </li>
+            `;
+
+            return;
+        }
+
+        recent.forEach(task => {
+
+            const date = new Date(task.completedAt);
+
+            const dateText = Number.isNaN(date.getTime())
+                ? "Completed"
+                : date.toLocaleString("en-IN", {
+
+                    day: "numeric",
+                    month: "short",
+                    hour: "numeric",
+                    minute: "2-digit"
+
+                });
+
+            const li = document.createElement("li");
+
+            li.className = "activity-item";
+
+            li.innerHTML = `
+
+                <div class="activity-check">✓</div>
+
+                <div class="activity-info">
+
+                    <strong>
+                        ${escapeHTML(task.name)}
+                    </strong>
+
+                    <small>
+                        Completed on ${escapeHTML(dateText)}
+                    </small>
+
+                </div>
+
+                <span class="activity-label">
+                    Completed
+                </span>
+            `;
+
+            list.appendChild(li);
+        });
+    }
+
+    // =========================================
+    // PRODUCTIVITY INSIGHTS
+    // =========================================
+
+    function updateProductivityInsights() {
+
+        const total = tasks.length;
+
+        const completed = tasks.filter(
+            task => task.completed
+        ).length;
+
+        const percent = total
+            ? Math.round(completed / total * 100)
+            : 0;
+
+        const minutes = sessions.reduce(
+            (sum, session) =>
+                sum + (Number(session.duration) || 0),
+            0
+        );
+
+        $("insightCompletion").textContent =
+            `${percent}%`;
+
+        $("insightProgressBar").style.width =
+            `${percent}%`;
+
+        $("insightTaskText").textContent =
+            `${completed} of ${total} tasks completed`;
+
+        $("insightStudyHours").textContent =
+            `${(minutes / 60).toFixed(1)}h`;
+
+        $("insightSessionText").textContent =
+            `Across ${sessions.length} study sessions`;
+    }
+
+    // =========================================
+    // WEEKLY ANALYTICS
+    // =========================================
+
+    function updateWeeklyAnalytics() {
+
+        const days = getWeekDays();
+
+        const taskCounts = Array(7).fill(0);
+
+        const studyMinutes = Array(7).fill(0);
+
+        tasks.forEach(task => {
+
+            if (!task.completed || !task.completedAt) {
+                return;
+            }
+
+            const date = new Date(task.completedAt);
+
+            if (Number.isNaN(date.getTime())) {
+                return;
+            }
+
+            const key = getLocalDateString(date);
+
+            const index = days.findIndex(
+                day => getLocalDateString(day) === key
+            );
+
+            if (index !== -1) {
+
+                taskCounts[index]++;
+            }
+        });
+
+        sessions.forEach(session => {
+
+            if (
+                !session.completed ||
+                !isDateInCurrentWeek(session.date)
+            ) {
+
+                return;
+            }
+
+            const index = days.findIndex(
+                day =>
+                    getLocalDateString(day) === session.date
+            );
+
+            if (index !== -1) {
+
+                studyMinutes[index] +=
+                    Number(session.duration) || 0;
+            }
+        });
+
+        const weeklyTotal = taskCounts.reduce(
+            (sum, value) => sum + value,
+            0
+        );
+
+        const totalMinutes = studyMinutes.reduce(
+            (sum, value) => sum + value,
+            0
+        );
+
+        const max = Math.max(...studyMinutes);
+
+        const bestIndex = studyMinutes.indexOf(max);
+
+        $("weeklyTasks").textContent = weeklyTotal;
+
+        $("weeklyStudyHours").textContent =
+            `${(totalMinutes / 60).toFixed(1)}h`;
+
+        $("productiveDay").textContent = max
+            ? days[bestIndex].toLocaleDateString(
+                "en-IN",
+                { weekday: "short" }
+            )
+            : "—";
+
+        renderWeeklyChart(
+            "weeklyTaskChart",
+            taskCounts,
+            days,
+            "tasks"
+        );
+
+        renderWeeklyChart(
+            "weeklyStudyChart",
+            studyMinutes.map(value => value / 60),
+            days,
+            "hours"
+        );
+    }
+
+    function renderWeeklyChart(
+        id,
+        values,
+        days,
+        type
+    ) {
+
+        const chart = $(id);
+
+        chart.innerHTML = "";
+
+        const max = Math.max(...values, 1);
+
+        values.forEach((value, index) => {
+
+            const item = document.createElement("div");
+
+            item.className = "chart-day";
+
+            const height = value === 0
+                ? 3
+                : Math.max(value / max * 100, 5);
+
+            const display = type === "hours"
+                ? `${Number(value.toFixed(1))}h`
+                : value;
+
+            const day = days[index].toLocaleDateString(
+                "en-IN",
+                { weekday: "short" }
+            );
+
+            item.innerHTML = `
+
+                <span class="chart-value">
+                    ${escapeHTML(display)}
+                </span>
+
+                <div class="chart-bar-area">
+
+                    <div
+                        class="chart-bar"
+                        style="height:${height}%"
+                        title="${escapeHTML(display)}"
+                    ></div>
+
+                </div>
+
+                <span class="chart-day-label">
+                    ${escapeHTML(day)}
+                </span>
+            `;
+
+            chart.appendChild(item);
+        });
+    }
+
+    // =========================================
+    // STUDY PLANNER
+    // =========================================
+
+    function setDateMinimum() {
+
+        $("studyDate").min =
+            getLocalDateString(new Date());
+    }
+
+    async function addStudySession(event) {
+
+        event.preventDefault();
+
+        const subject = $("subject").value.trim();
+
+        const date = $("studyDate").value;
+
+        const time = $("studyTime").value;
+
+        const duration = Number($("duration").value);
+
+        if (!subject || !date || !time || !duration) {
+
+            showToast(
+                "Please complete every study session field.",
+                "error"
+            );
+
+            return;
+        }
+
+        if (!isValidDate(date)) {
+
+            showToast(
+                "Please enter a valid study date.",
+                "error"
+            );
+
+            return;
+        }
+
+        const payload = {
+
+            subject,
+            date,
+            time,
+            duration,
+            completed: false
+
+        };
+
+        try {
+
+            const created = await apiRequest(
+                "/sessions",
+                "POST",
+                payload
+            );
+
+            sessions.push(
+                normalizeSession(created)
+            );
+
+            studyForm.reset();
+
+            setDateMinimum();
+
+            displaySessions();
+
+            showToast("Study session added.");
+
+        } catch (error) {
+
+            console.error(error);
+
+            showToast(
+                "Unable to add study session.",
+                "error"
+            );
+        }
+    }
+
+    async function editSession(id) {
+
+        const session = sessions.find(
+            item => String(item.id) === String(id)
+        );
+
+        if (!session) return;
+
+        const subject = prompt(
+            "Enter subject name:",
+            session.subject
+        );
+
+        if (subject === null) return;
+
+        if (!subject.trim()) {
+
+            showToast(
+                "Subject name cannot be empty.",
+                "error"
+            );
+
+            return;
+        }
+
+        const date = prompt(
+            "Enter date in YYYY-MM-DD format:",
+            session.date
+        );
+
+        if (date === null) return;
+
+        if (!isValidDate(date.trim())) {
+
+            showToast(
+                "Enter a valid date in YYYY-MM-DD format.",
+                "error"
+            );
+
+            return;
+        }
+
+        const time = prompt(
+            "Enter time in HH:MM format:",
+            session.time
+        );
+
+        if (time === null) return;
+
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time.trim())) {
+
+            showToast(
+                "Enter a valid time in HH:MM format.",
+                "error"
+            );
+
+            return;
+        }
+
+        const duration = Number(
+
+            prompt(
+                "Enter duration in minutes:",
+                session.duration
+            )
+
+        );
+
+        if (!Number.isInteger(duration) || duration <= 0) {
+
+            showToast(
+                "Duration must be a positive whole number.",
+                "error"
+            );
+
+            return;
+        }
+
+        try {
+
+            const payload = {
+
+                subject: subject.trim(),
+                date: date.trim(),
+                time: time.trim(),
+                duration,
+                completed: session.completed
+
+            };
+
+            const updated = await apiRequest(
+                `/sessions/${id}`,
+                "PUT",
+                payload
+            );
+
+            Object.assign(
+                session,
+                normalizeSession(updated)
+            );
+
+            displaySessions();
+
+            showToast("Study session updated.");
+
+        } catch (error) {
+
+            console.error(error);
+
+            showToast(
+                "Unable to update study session.",
+                "error"
+            );
+        }
+    }
+
+    async function toggleSession(id) {
+
+        const session = sessions.find(
+            item => String(item.id) === String(id)
+        );
+
+        if (!session) return;
+
+        const payload = {
+
+            subject: session.subject,
+            date: session.date,
+            time: session.time,
+            duration: session.duration,
+            completed: !session.completed
+
+        };
+
+        try {
+
+            const updated = await apiRequest(
+                `/sessions/${id}`,
+                "PUT",
+                payload
+            );
+
+            Object.assign(
+                session,
+                normalizeSession(updated)
+            );
+
+            displaySessions();
+
+            showToast(
+                session.completed
+                    ? "Study session completed."
+                    : "Study session marked as pending."
+            );
+
+        } catch (error) {
+
+            console.error(error);
+
+            showToast(
+                "Unable to update study session.",
+                "error"
+            );
+        }
+    }
+
+    async function deleteSession(id) {
+
+        if (!confirm(
+            "Are you sure you want to delete this study session?"
+        )) return;
+
+        try {
+
+            await apiRequest(
+                `/sessions/${id}`,
+                "DELETE"
+            );
+
+            sessions = sessions.filter(
+                item => String(item.id) !== String(id)
+            );
+
+            displaySessions();
+
+            showToast(
+                "Study session deleted.",
+                "info"
+            );
+
+        } catch (error) {
+
+            console.error(error);
+
+            showToast(
+                "Unable to delete study session.",
+                "error"
+            );
+        }
+    }
+
+    // =========================================
+    // DATE AND TIME FORMATTING
+    // =========================================
+
+    function formatDate(value) {
+
+        if (!isValidDate(value)) {
+            return "No date";
+        }
+
+        const [year, month, day] =
+            value.split("-").map(Number);
+
+        return new Date(
+            year,
+            month - 1,
+            day
+        ).toLocaleDateString(
+            "en-IN",
+            {
+                day: "numeric",
+                month: "short",
+                year: "numeric"
+            }
+        );
+    }
+
+    function formatTime(value) {
+
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+
+            return "No time";
+        }
+
+        const [hours, minutes] =
+            value.split(":").map(Number);
+
+        const date = new Date();
+
+        date.setHours(hours, minutes, 0, 0);
+
+        return date.toLocaleTimeString(
+
+            "en-IN",
+
+            {
+                hour: "numeric",
+                minute: "2-digit"
+            }
+
+        );
+    }
+
+    // =========================================
+    // DISPLAY STUDY SESSIONS
+    // =========================================
+
+    function displaySessions() {
+
+        sessionList.innerHTML = "";
+
+        const sorted = [...sessions].sort(
+
+            (a, b) =>
+                (a.date + a.time).localeCompare(
+                    b.date + b.time
+                )
+
+        );
+
+        if (!sorted.length) {
+
+            sessionList.innerHTML = `
+
+                <div class="no-sessions">
+
+                    <div>◷</div>
+
+                    <h3>Your study planner is empty</h3>
+
+                    <p>
+                        Create a session above to organize your learning time.
+                    </p>
+
+                </div>
+            `;
+        }
+
+        sorted.forEach(session => {
+
+            const card = document.createElement("div");
+
+            card.className =
+                `session-card ${session.completed ? "is-completed" : ""}`;
+
+            const duration = session.duration >= 60
+
+                ? `${session.duration / 60} hour${session.duration === 60 ? "" : "s"}`
+
+                : `${session.duration} minutes`;
+
+            card.innerHTML = `
+
+                <div class="session-top">
+
+                    <h4>${escapeHTML(session.subject)}</h4>
+
+                    <span class="session-status ${session.completed ? "status-completed" : ""}">
+
+                        ${session.completed ? "Completed" : "Scheduled"}
+
+                    </span>
+
+                </div>
+
+                <div class="session-details">
+
+                    <span>📅 ${formatDate(session.date)}</span>
+
+                    <span>◷ ${formatTime(session.time)}</span>
+
+                    <span>⏱ ${duration}</span>
+
+                </div>
+
+                <div class="session-actions">
+
+                    <button class="session-complete-btn" type="button">
+
+                        ${session.completed ? "Mark Pending" : "Complete"}
+
+                    </button>
+
+                    <button class="session-edit-btn" type="button">
+                        Edit
+                    </button>
+
+                    <button class="session-delete-btn" type="button">
+                        Delete
+                    </button>
+
+                </div>
+            `;
+
+            card.querySelector(".session-complete-btn")
+                .addEventListener(
+                    "click",
+                    () => runMutation(toggleSession)(session.id)
+                );
+
+            card.querySelector(".session-edit-btn")
+                .addEventListener(
+                    "click",
+                    () => runMutation(editSession)(session.id)
+                );
+
+            card.querySelector(".session-delete-btn")
+                .addEventListener(
+                    "click",
+                    () => runMutation(deleteSession)(session.id)
+                );
+
+            sessionList.appendChild(card);
+        });
+
+        updatePlannerStats();
+
+        updateProductivityInsights();
+
+        updateWeeklyAnalytics();
+    }
+
+    function updatePlannerStats() {
+
+        const total = sessions.length;
+
+        const completed = sessions.filter(
+            item => item.completed
+        ).length;
+
+        const minutes = sessions.reduce(
+
+            (sum, item) =>
+                sum + (Number(item.duration) || 0),
+
+            0
+
+        );
+
+        $("totalSessions").textContent = total;
+
+        $("completedSessions").textContent = completed;
+
+        $("plannerStudyHours").textContent =
+            `${(minutes / 60).toFixed(1)}h`;
+    }
+
+    // =========================================
+    // ACCOUNT-SPECIFIC NOTES AUTO-SAVE
+    // =========================================
+
+    function saveNotesToBackend() {
+
+        const content = notesArea.value;
+
+        noteQueue = noteQueue.then(async () => {
+
+            if (!token || ending) {
+                return false;
+            }
+
+            if (content === lastSavedNote) {
+                return true;
+            }
+
+            try {
+
+                await apiRequest(
+                    "/notes",
+                    "PUT",
+                    { content }
+                );
+
+                lastSavedNote = content;
+
+                if (notesArea.value === content) {
+
+                    saveMessage.textContent =
+                        "✓ Notes saved to your account.";
+
+                    saveMessage.classList.add("saved");
+                }
+
+                return true;
+
+            } catch (error) {
+
+                if (!ending) {
+
+                    saveMessage.textContent =
+                        "Not saved. Check the connection, then edit again to retry.";
+
+                    saveMessage.classList.remove("saved");
+                }
+
+                return false;
+            }
+        });
+
+        return noteQueue;
+    }
+
+    notesArea.addEventListener("input", () => {
+
+        if (!token || ending || mutationBusy) return;
+
+        saveMessage.textContent = "Saving...";
+
+        saveMessage.classList.remove("saved");
+
+        clearTimeout(notesTimer);
+
+        notesTimer = setTimeout(
+            saveNotesToBackend,
+            700
+        );
+    });
+
+    async function flushNotesForBulk() {
+
+        clearTimeout(notesTimer);
+
+        await noteQueue;
+
+        if (
+            notesArea.value !== lastSavedNote &&
+            !await saveNotesToBackend()
+        ) {
+
+            throw new Error(
+                "Current note could not be saved."
+            );
+        }
+    }
+
+    // =========================================
+    // BACKUP MESSAGES
+    // =========================================
+
+    function showBackupMessage(
+        message,
+        type = ""
+    ) {
+
+        backupMessage.textContent = message;
+
+        backupMessage.className = "backup-message";
+
+        if (type) {
+
+            backupMessage.classList.add(type);
+        }
+    }
+
+    // =========================================
+    // EXPORT ACCOUNT DATA
+    // =========================================
+
+    function exportData() {
+
+        try {
+
+            const backup = {
+
+                app: "CampusHub",
+
+                version: 1,
+
+                exportedAt: new Date().toISOString(),
+
+                tasks,
+
+                sessions,
+
+                notes: notesArea.value
+
+            };
+
+            const blob = new Blob(
+
+                [JSON.stringify(backup, null, 4)],
+
+                {
+                    type: "application/json"
+                }
+
+            );
+
+            const url = URL.createObjectURL(blob);
+
+            const link = document.createElement("a");
+
+            link.href = url;
+
+            link.download =
+                `CampusHub_Backup_${getLocalDateString(new Date())}.json`;
+
+            document.body.appendChild(link);
+
+            link.click();
+
+            link.remove();
+
+            URL.revokeObjectURL(url);
+
+            showBackupMessage(
+                "✓ Backup downloaded successfully.",
+                "success"
+            );
+
+            showToast(
+                "Backup downloaded successfully."
+            );
+
+        } catch (error) {
+
+            console.error("Backup export error:", error);
+
+            showBackupMessage(
+                "Unable to create your backup. Please try again.",
+                "error"
+            );
+
+            showToast(
+                "Could not create backup.",
+                "error"
+            );
+        }
+    }
+
+    // =========================================
+    // BACKUP VALIDATION
+    // =========================================
+
+    function validateBackup(data) {
+
+        if (
+
+            !data ||
+
+            typeof data !== "object" ||
+
+            Array.isArray(data) ||
+
+            data.app !== "CampusHub" ||
+
+            data.version !== 1
+
+        ) return false;
+
+        if (
+
+            !Array.isArray(data.tasks) ||
+
+            !Array.isArray(data.sessions) ||
+
+            typeof data.notes !== "string"
+
+        ) return false;
+
+        const validTasks = data.tasks.every(task => (
+
+            task &&
+
+            typeof task === "object" &&
+
+            typeof task.name === "string" &&
+
+            task.name.trim().length > 0 &&
+
+            task.name.length <= 120 &&
+
+            typeof task.completed === "boolean"
+
+        ));
+
+        const validSessions = data.sessions.every(session => (
+
+            session &&
+
+            typeof session === "object" &&
+
+            typeof session.subject === "string" &&
+
+            session.subject.trim().length > 0 &&
+
+            session.subject.length <= 80 &&
+
+            typeof session.date === "string" &&
+
+            isValidDate(session.date) &&
+
+            typeof session.time === "string" &&
+
+            /^([01]\d|2[0-3]):[0-5]\d$/.test(session.time) &&
+
+            Number.isInteger(Number(session.duration)) &&
+
+            Number(session.duration) > 0 &&
+
+            typeof session.completed === "boolean"
+
+        ));
+
+        return validTasks && validSessions;
+    }
+
+    // =========================================
+    // RESTORE BACKUP TO MYSQL
+    // =========================================
+
+    async function replaceBackendData(
+        newTasks,
+        newSessions,
+        newNotes
+    ) {
+
+        const [oldTasks, oldSessions] =
+            await Promise.all([
+
+                apiRequest("/tasks"),
+
+                apiRequest("/sessions")
+
+            ]);
+
+        const createdTasks = [];
+
+        for (const task of newTasks) {
+
+            const created = await apiRequest(
+
+                "/tasks",
+
+                "POST",
+
+                {
+
+                    name: task.name,
+
+                    completed: task.completed,
+
+                    priority: task.priority || "medium"
+
+                }
+            );
+
+            createdTasks.push({
+
+                ...created,
+
+                createdAt: task.createdAt || null,
+
+                completedAt: task.completedAt || null
+
+            });
+        }
+
+        const createdSessions = [];
+
+        for (const session of newSessions) {
+
+            const created = await apiRequest(
+
+                "/sessions",
+
+                "POST",
+
+                {
+
+                    subject: session.subject,
+
+                    date: session.date,
+
+                    time: session.time,
+
+                    duration: Number(session.duration),
+
+                    completed: session.completed
+
+                }
+            );
+
+            createdSessions.push(
+                normalizeSession(created)
+            );
+        }
+
+        await apiRequest(
+            "/notes",
+            "PUT",
+            { content: newNotes }
+        );
+
+        // Delete previous items after replacements exist.
+
+        for (const task of oldTasks) {
+
+            await apiRequest(
+                `/tasks/${task.id}`,
+                "DELETE"
+            );
+        }
+
+        for (const session of oldSessions) {
+
+            await apiRequest(
+                `/sessions/${session.id}`,
+                "DELETE"
+            );
+        }
+
+        return {
+
+            tasks: createdTasks,
+
+            sessions: createdSessions
+
+        };
+    }
+
+    // =========================================
+    // IMPORT ACCOUNT BACKUP
+    // =========================================
+
+    async function importData() {
+
+        const file = importFileInput.files[0];
+
+        if (!file) {
+
+            showBackupMessage(
+                "Please select a JSON backup file first.",
+                "error"
+            );
+
+            showToast(
+                "Select a backup file first.",
+                "error"
+            );
+
+            return;
+        }
+
+        if (!file.name.toLowerCase().endsWith(".json")) {
+
+            showBackupMessage(
+                "Invalid file type. Please select a JSON backup.",
+                "error"
+            );
+
+            showToast(
+                "Please select a JSON file.",
+                "error"
+            );
+
+            return;
+        }
+
+        try {
+
+            const backup = JSON.parse(
+                await file.text()
+            );
+
+            if (!validateBackup(backup)) {
+
+                showBackupMessage(
+                    "Invalid backup file. Your existing data has not been changed.",
+                    "error"
+                );
+
+                showToast(
+                    "Invalid backup. Existing data was not changed.",
+                    "error"
+                );
+
+                importFileInput.value = "";
+
+                return;
+            }
+
+            if (!confirm(
+
+                "Restoring will replace your current account data. Download a backup first. A failed restore can leave partial changes. Continue?"
+
+            )) {
+
+                showBackupMessage(
+                    "Restore cancelled."
+                );
+
+                importFileInput.value = "";
+
+                return;
+            }
+
+            const restoredTasks = backup.tasks.map(task => ({
+
+                ...task,
+
+                priority: ["high", "medium", "low"].includes(task.priority)
+                    ? task.priority
+                    : "medium",
+
+                createdAt: task.createdAt || null,
+
+                completedAt: task.completedAt || null
+
+            }));
+
+            const restoredSessions = backup.sessions.map(
+
+                session => ({ ...session })
+
+            );
+
+            await flushNotesForBulk();
+
+            const result = await replaceBackendData(
+
+                restoredTasks,
+
+                restoredSessions,
+
+                backup.notes
+
+            );
+
+            tasks = result.tasks;
+
+            sessions = result.sessions;
+
+            notesArea.value = backup.notes;
+
+            lastSavedNote = backup.notes;
+
+            saveTasks();
+
+            displayTasks();
+
+            displaySessions();
+
+            saveMessage.textContent =
+                "✓ Notes restored successfully.";
+
+            showBackupMessage(
+                "✓ Your CampusHub backup has been restored successfully.",
+                "success"
+            );
+
+            showToast(
+                "Backup restored successfully."
+            );
+
+            importFileInput.value = "";
+
+        } catch (error) {
+
+            console.error(
+                "Backup import error:",
+                error
+            );
+
+            if (
+                token &&
+                !ending &&
+                notesArea.value === lastSavedNote
+            ) {
+
+                try {
+
+                    await loadApplicationData();
+
+                } catch {}
+            }
+
+            showBackupMessage(
+                "Restore failed. Some changes may have reached the server. Sign out and back in to refresh before retrying.",
+                "error"
+            );
+
+            showToast(
+                "Could not restore backup.",
+                "error"
+            );
+
+            importFileInput.value = "";
+        }
+    }
+
+    // =========================================
+    // CLEAR CURRENT ACCOUNT DATA
+    // =========================================
+
+    async function clearAllData() {
+
+        if (!confirm(
+
+            "Are you sure you want to clear ALL your tasks, study sessions and notes? This action cannot be undone. Download a backup first if you want to keep your information."
+
+        )) {
+
+            showBackupMessage(
+                "Clear data cancelled."
+            );
+
+            return;
+        }
+
+        try {
+
+            await flushNotesForBulk();
+
+            const remoteTasks =
+                await apiRequest("/tasks");
+
+            const remoteSessions =
+                await apiRequest("/sessions");
+
+            for (const task of remoteTasks) {
+
+                await apiRequest(
+                    `/tasks/${task.id}`,
+                    "DELETE"
+                );
+            }
+
+            for (const session of remoteSessions) {
+
+                await apiRequest(
+                    `/sessions/${session.id}`,
+                    "DELETE"
+                );
+            }
+
+            await apiRequest(
+                "/notes",
+                "PUT",
+                { content: "" }
+            );
+
+            tasks = [];
+
+            sessions = [];
+
+            notesArea.value = "";
+
+            lastSavedNote = "";
+
+            saveTasks();
+
+            taskSearch.value = "";
+
+            taskFilter.value = "all";
+
+            taskPriorityFilter.value = "all";
+
+            saveMessage.textContent =
+                "Your notes are saved automatically.";
+
+            displayTasks();
+
+            displaySessions();
+
+            showBackupMessage(
+                "✓ All tasks, study sessions and notes have been cleared.",
+                "success"
+            );
+
+            showToast(
+                "All CampusHub data cleared."
+            );
+
+        } catch (error) {
+
+            console.error(
+                "Clear data error:",
+                error
+            );
+
+            if (
+                token &&
+                !ending &&
+                notesArea.value === lastSavedNote
+            ) {
+
+                try {
+
+                    await loadApplicationData();
+
+                } catch {}
+            }
+
+            showBackupMessage(
+                "Clear failed. Some items may already be deleted. Sign out and back in to refresh before retrying.",
+                "error"
+            );
+
+            showToast(
+                "Unable to clear data.",
+                "error"
+            );
+        }
+    }
+
+    // =========================================
+    // DATE AND NAVIGATION
+    // =========================================
+
+    $("todayDate").textContent =
+        new Date().toLocaleDateString(
+
+            "en-IN",
+
+            {
+
+                weekday: "short",
+
+                day: "numeric",
+
+                month: "short",
+
+                year: "numeric"
+
+            }
+        );
+
+    setDateMinimum();
+
+    document.querySelectorAll(".nav-link").forEach(link => {
+
+        link.addEventListener("click", () => {
+
+            document.querySelectorAll(".nav-link")
+                .forEach(item => {
+
+                    item.classList.remove("active");
+                });
+
+            link.classList.add("active");
+
+            closeSidebar();
+        });
+    });
+
+    document.querySelectorAll('a[href^="#"]').forEach(link => {
+
+        link.addEventListener("click", () => {
+
+            const target = document.querySelector(
+
+                link.getAttribute("href")
+
+            );
+
+            if (target) {
+
+                target.classList.add(
+                    "section-highlight"
+                );
+
+                window.setTimeout(() => {
+
+                    target.classList.remove(
+                        "section-highlight"
+                    );
+
+                }, 900);
+            }
+        });
+    });
+
+    // =========================================
+    // EVENT LISTENERS
+    // =========================================
+
+    taskForm.addEventListener(
+        "submit",
+        runMutation(addTask)
+    );
+
+    studyForm.addEventListener(
+        "submit",
+        runMutation(addStudySession)
+    );
+
+    taskSearch.addEventListener(
+        "input",
+        displayTasks
+    );
+
+    taskFilter.addEventListener(
+        "change",
+        displayTasks
+    );
+
+    taskPriorityFilter.addEventListener(
+        "change",
+        displayTasks
+    );
+
+    exportDataBtn.addEventListener(
+        "click",
+        exportData
+    );
+
+    importDataBtn.addEventListener(
+        "click",
+        runMutation(importData)
+    );
+
+    clearDataBtn.addEventListener(
+        "click",
+        runMutation(clearAllData)
+    );
+
+    // =========================================
+    // APPLICATION INITIALIZATION
+    // =========================================
+
+    showAuthForm(false);
+
+    try {
+
+        const notice = sessionStorage.getItem(
+            "campushub_auth_notice"
+        );
+
+        sessionStorage.removeItem(
+            "campushub_auth_notice"
+        );
+
+        if (notice) {
+
+            setAuthMessage(notice);
+        }
+
+    } catch {}
+
+});

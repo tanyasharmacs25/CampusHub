@@ -1,0 +1,24 @@
+# Java and Maven
+target/
+*.class
+*.jar
+
+# IDE settings
+.idea/
+*.iml
+.vscode/
+
+# Environment variables and secrets
+.env
+.env.*
+secrets.properties
+application-local.properties
+application-prod.properties
+
+# Logs and database backups
+*.log
+*.sql
+
+# Operating system files
+.DS_Store
+Thumbs.db

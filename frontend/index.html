@@ -1,0 +1,967 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#7657e8">
+    <title>CampusHub | Student Workspace</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <div class="toast-container" id="toastContainer"
+         aria-live="polite" aria-atomic="false">
+    </div>
+
+    <!-- AUTHENTICATION -->
+
+    <section id="authScreen" class="auth-screen"
+             aria-labelledby="authHeading">
+
+        <div class="auth-card">
+
+            <div class="brand"><span>C</span> CampusHub</div>
+
+            <button id="authThemeToggle"
+                    class="theme-toggle auth-theme"
+                    type="button">
+                Switch theme
+            </button>
+
+            <h1 id="authHeading">Welcome back</h1>
+
+            <p id="authDescription">
+                Sign in to your personal study workspace.
+            </p>
+
+            <!-- LOGIN FORM -->
+
+            <form id="loginForm" class="auth-form">
+
+                <label for="loginEmail">Email address</label>
+
+                <input id="loginEmail"
+                       type="email"
+                       autocomplete="username"
+                       maxlength="255"
+                       placeholder="you@example.com"
+                       required>
+
+                <label for="loginPassword">Password</label>
+
+                <input id="loginPassword"
+                       type="password"
+                       autocomplete="current-password"
+                       required>
+
+                <button class="primary-btn" type="submit">
+                    Sign in
+                </button>
+
+                <p>
+                    New to CampusHub?
+                    <button class="auth-link"
+                            id="showRegister"
+                            type="button">
+                        Create account
+                    </button>
+                </p>
+
+            </form>
+
+            <!-- REGISTER FORM -->
+
+            <form id="registerForm" class="auth-form" hidden>
+
+                <label for="registerName">Full name</label>
+
+                <input id="registerName"
+                       type="text"
+                       autocomplete="name"
+                       maxlength="100"
+                       required>
+
+                <label for="registerEmail">Email address</label>
+
+                <input id="registerEmail"
+                       type="email"
+                       autocomplete="username"
+                       maxlength="255"
+                       required>
+
+                <label for="registerPassword">Password</label>
+
+                <input id="registerPassword"
+                       type="password"
+                       autocomplete="new-password"
+                       minlength="8"
+                       required>
+
+                <small>Use at least 8 characters.</small>
+
+                <button class="primary-btn" type="submit">
+                    Create account
+                </button>
+
+                <p>
+                    Already registered?
+                    <button class="auth-link"
+                            id="showLogin"
+                            type="button">
+                        Sign in
+                    </button>
+                </p>
+
+            </form>
+
+            <p id="authMessage"
+               class="auth-message"
+               role="status"
+               aria-live="polite">
+            </p>
+
+        </div>
+
+    </section>
+
+    <!-- PROTECTED WORKSPACE -->
+
+    <div id="workspace" hidden inert>
+
+        <div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+        <!-- SIDEBAR -->
+
+        <aside class="sidebar" id="sidebar">
+
+            <div class="sidebar-brand-row">
+
+                <div class="brand"><span>C</span> CampusHub</div>
+
+                <button class="sidebar-close"
+                        id="sidebarClose"
+                        type="button"
+                        aria-label="Close navigation">
+                    ×
+                </button>
+
+            </div>
+
+            <p class="sidebar-label">WORKSPACE</p>
+
+            <nav>
+
+                <a href="#dashboard" class="nav-link active">
+                    ▦ Dashboard
+                </a>
+
+                <a href="#analytics" class="nav-link">
+                    ▥ Analytics
+                </a>
+
+                <a href="#tasks" class="nav-link">
+                    ✓ My Tasks
+                </a>
+
+                <a href="#planner" class="nav-link">
+                    ▣ Study Planner
+                </a>
+
+                <a href="#notes" class="nav-link">
+                    ▤ My Notes
+                </a>
+
+                <a href="#backup" class="nav-link">
+                    ⇩ Backup
+                </a>
+
+            </nav>
+
+            <div class="sidebar-bottom">
+
+                <div class="sidebar-star">✦</div>
+
+                <h3>Stay productive!</h3>
+
+                <p>Small steps lead to big achievements.</p>
+
+            </div>
+
+        </aside>
+
+        <!-- MAIN CONTENT -->
+
+        <main class="main-content">
+
+            <!-- HEADER -->
+
+            <header class="topbar">
+
+                <div class="topbar-heading">
+
+                    <button class="menu-toggle"
+                            id="menuToggle"
+                            type="button"
+                            aria-label="Open navigation"
+                            aria-expanded="false"
+                            aria-controls="sidebar">
+
+                        <span></span>
+                        <span></span>
+                        <span></span>
+
+                    </button>
+
+                    <div>
+
+                        <p class="muted">
+                            YOUR PERSONAL STUDY SPACE
+                        </p>
+
+                        <h2 id="welcomeName">Welcome back! ✦</h2>
+
+                        <p>Let's make today productive.</p>
+
+                    </div>
+
+                </div>
+
+                <div class="topbar-actions">
+
+                    <button id="themeToggle"
+                            class="theme-toggle"
+                            type="button">
+
+                        <span id="themeIcon">☾</span>
+                        <span id="themeText">Dark Mode</span>
+
+                    </button>
+
+                    <div class="profile">
+
+                        <div class="avatar" id="profileAvatar">
+                            S
+                        </div>
+
+                        <div>
+                            <strong id="profileName"></strong>
+                            <small id="profileEmail"></small>
+                        </div>
+
+                    </div>
+
+                    <button id="logoutBtn"
+                            class="theme-toggle"
+                            type="button">
+                        Sign out
+                    </button>
+
+                </div>
+
+            </header>
+
+            <!-- HERO SECTION -->
+
+            <section id="dashboard" class="hero">
+
+                <div>
+
+                    <p>YOUR PERSONAL STUDY SPACE</p>
+
+                    <h1>Make every day<br>count.</h1>
+
+                    <p>
+                        Plan better. Stay focused. Achieve more.
+                    </p>
+
+                    <a href="#tasks" class="hero-link">
+                        Explore tasks →
+                    </a>
+
+                </div>
+
+                <div class="hero-icon">✦</div>
+
+            </section>
+
+            <!-- DASHBOARD OVERVIEW -->
+
+            <section class="section">
+
+                <div class="section-heading">
+
+                    <div>
+
+                        <p class="eyebrow">YOUR WORKSPACE</p>
+
+                        <h2>Overview</h2>
+
+                        <p>
+                            Here's your productivity at a glance.
+                        </p>
+
+                    </div>
+
+                    <span id="todayDate" class="date-label"></span>
+
+                </div>
+
+                <div class="stats-grid">
+
+                    <div class="stat-card">
+
+                        <span class="stat-icon purple">▦</span>
+
+                        <p>Total Tasks</p>
+
+                        <h2 id="totalTasks">0</h2>
+
+                        <small>All your tasks</small>
+
+                    </div>
+
+                    <div class="stat-card">
+
+                        <span class="stat-icon green">✓</span>
+
+                        <p>Completed</p>
+
+                        <h2 id="completedTasks">0</h2>
+
+                        <small>Tasks finished</small>
+
+                    </div>
+
+                    <div class="stat-card">
+
+                        <span class="stat-icon orange">◷</span>
+
+                        <p>Pending</p>
+
+                        <h2 id="pendingTasks">0</h2>
+
+                        <small>Tasks remaining</small>
+
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- WEEKLY ANALYTICS -->
+
+            <section id="analytics" class="section panel">
+
+                <div class="section-heading">
+
+                    <div>
+
+                        <p class="eyebrow">YOUR PERFORMANCE</p>
+
+                        <h2>Weekly Analytics</h2>
+
+                        <p>
+                            Understand your productivity this week.
+                            Task timestamps are tracked on this browser
+                            for your account.
+                        </p>
+
+                    </div>
+
+                    <span class="live-label">● LIVE</span>
+
+                </div>
+
+                <div class="weekly-summary">
+
+                    <div class="weekly-summary-card">
+
+                        <span class="stat-icon purple">✓</span>
+
+                        <p>Tasks completed this week</p>
+
+                        <h2 id="weeklyTasks">0</h2>
+
+                    </div>
+
+                    <div class="weekly-summary-card">
+
+                        <span class="stat-icon green">◷</span>
+
+                        <p>Completed study hours</p>
+
+                        <h2 id="weeklyStudyHours">0h</h2>
+
+                    </div>
+
+                    <div class="weekly-summary-card">
+
+                        <span class="stat-icon orange">★</span>
+
+                        <p>Most productive day</p>
+
+                        <h2 id="productiveDay">—</h2>
+
+                    </div>
+
+                </div>
+
+                <div class="analytics-grid">
+
+                    <div class="analytics-card">
+
+                        <div class="analytics-heading">
+
+                            <h3>Task Completion</h3>
+
+                            <span>Tasks per day</span>
+
+                        </div>
+
+                        <div id="weeklyTaskChart"
+                             class="bar-chart">
+                        </div>
+
+                    </div>
+
+                    <div class="analytics-card">
+
+                        <div class="analytics-heading">
+
+                            <h3>Study Hours</h3>
+
+                            <span>Completed hours per day</span>
+
+                        </div>
+
+                        <div id="weeklyStudyChart"
+                             class="bar-chart">
+                        </div>
+
+                    </div>
+
+                </div>
+
+                <p class="analytics-note">
+                    Analytics are calculated from recorded task
+                    completion dates and completed study sessions.
+                </p>
+
+            </section>
+
+            <!-- TASK MANAGEMENT -->
+
+            <section id="tasks" class="section panel">
+
+                <div class="section-heading">
+
+                    <div>
+
+                        <p class="eyebrow">STAY ORGANIZED</p>
+
+                        <h2>My Tasks</h2>
+
+                        <p>Keep track of what needs to be done.</p>
+
+                    </div>
+
+                    <span class="live-label">● LIVE</span>
+
+                </div>
+
+                <form id="taskForm" class="task-form">
+
+                    <input type="text"
+                           id="taskInput"
+                           placeholder="Enter a new task..."
+                           maxlength="120"
+                           required>
+
+                    <select id="taskPriority">
+
+                        <option value="high">
+                            High Priority
+                        </option>
+
+                        <option value="medium" selected>
+                            Medium Priority
+                        </option>
+
+                        <option value="low">
+                            Low Priority
+                        </option>
+
+                    </select>
+
+                    <button type="submit" class="primary-btn">
+                        + Add Task
+                    </button>
+
+                </form>
+
+                <div class="list-heading">
+
+                    <h3>Your task list</h3>
+
+                    <span id="taskCount">0 tasks</span>
+
+                </div>
+
+                <div class="task-filters">
+
+                    <input type="search"
+                           id="taskSearch"
+                           placeholder="Search tasks...">
+
+                    <select id="taskFilter">
+
+                        <option value="all">All Status</option>
+                        <option value="pending">Pending</option>
+                        <option value="completed">Completed</option>
+
+                    </select>
+
+                    <select id="taskPriorityFilter">
+
+                        <option value="all">All Priorities</option>
+                        <option value="high">High Priority</option>
+                        <option value="medium">Medium Priority</option>
+                        <option value="low">Low Priority</option>
+
+                    </select>
+
+                </div>
+
+                <ul id="taskList" class="task-list"></ul>
+
+                <div class="progress-panel">
+
+                    <div class="progress-info">
+
+                        <div>
+
+                            <h3>My Progress</h3>
+
+                            <p>Your overall task completion.</p>
+
+                        </div>
+
+                        <strong id="progressPercent">0%</strong>
+
+                    </div>
+
+                    <div class="progress-track">
+
+                        <div id="progressBar"></div>
+
+                    </div>
+
+                    <div class="progress-details">
+
+                        <span>
+                            Completed:
+                            <strong id="progressCompleted">0</strong>
+                        </span>
+
+                        <span>
+                            Remaining:
+                            <strong id="progressRemaining">0</strong>
+                        </span>
+
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- PRIORITY OVERVIEW -->
+
+            <section class="section panel">
+
+                <div class="section-heading">
+
+                    <div>
+
+                        <p class="eyebrow">TASK MANAGEMENT</p>
+
+                        <h2>Priority Overview</h2>
+
+                        <p>See how your tasks are distributed.</p>
+
+                    </div>
+
+                </div>
+
+                <div class="priority-overview">
+
+                    <div class="priority-overview-card high-overview">
+
+                        <span>High Priority</span>
+
+                        <h2 id="highPriorityCount">0</h2>
+
+                    </div>
+
+                    <div class="priority-overview-card medium-overview">
+
+                        <span>Medium Priority</span>
+
+                        <h2 id="mediumPriorityCount">0</h2>
+
+                    </div>
+
+                    <div class="priority-overview-card low-overview">
+
+                        <span>Low Priority</span>
+
+                        <h2 id="lowPriorityCount">0</h2>
+
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- RECENT ACTIVITY -->
+
+            <section class="section panel">
+
+                <div class="section-heading">
+
+                    <div>
+
+                        <p class="eyebrow">YOUR ACTIVITY</p>
+
+                        <h2>Recent Activity</h2>
+
+                        <p>Your latest completed tasks.</p>
+
+                    </div>
+
+                </div>
+
+                <ul id="recentActivityList"
+                    class="activity-list">
+                </ul>
+
+            </section>
+
+            <!-- PRODUCTIVITY INSIGHTS -->
+
+            <section class="section panel">
+
+                <div class="section-heading">
+
+                    <div>
+
+                        <p class="eyebrow">YOUR PRODUCTIVITY</p>
+
+                        <h2>Productivity Insights</h2>
+
+                        <p>Your overall learning progress.</p>
+
+                    </div>
+
+                </div>
+
+                <div class="insights-grid">
+
+                    <div class="insight-card">
+
+                        <p>Task Completion</p>
+
+                        <h2 id="insightCompletion">0%</h2>
+
+                        <div class="progress-track">
+
+                            <div id="insightProgressBar"></div>
+
+                        </div>
+
+                        <small id="insightTaskText">
+                            0 of 0 tasks completed
+                        </small>
+
+                    </div>
+
+                    <div class="insight-card">
+
+                        <p>Total Planned Study Hours</p>
+
+                        <h2 id="insightStudyHours">0h</h2>
+
+                        <small id="insightSessionText">
+                            Across 0 study sessions
+                        </small>
+
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- STUDY PLANNER -->
+
+            <section id="planner" class="section panel">
+
+                <div class="section-heading">
+
+                    <div>
+
+                        <p class="eyebrow">PLAN YOUR LEARNING</p>
+
+                        <h2>Study Planner</h2>
+
+                        <p>Organize your learning schedule.</p>
+
+                    </div>
+
+                    <span class="live-label">● ACTIVE</span>
+
+                </div>
+
+                <div class="stats-grid planner-stats">
+
+                    <div class="stat-card">
+
+                        <p>Total Sessions</p>
+
+                        <h2 id="totalSessions">0</h2>
+
+                    </div>
+
+                    <div class="stat-card">
+
+                        <p>Completed</p>
+
+                        <h2 id="completedSessions">0</h2>
+
+                    </div>
+
+                    <div class="stat-card">
+
+                        <p>Study Hours</p>
+
+                        <h2 id="plannerStudyHours">0h</h2>
+
+                    </div>
+
+                </div>
+
+                <form id="studyForm" class="study-form">
+
+                    <h3>+ Create Study Session</h3>
+
+                    <div class="form-grid">
+
+                        <div>
+
+                            <label for="subject">Subject Name</label>
+
+                            <input type="text"
+                                   id="subject"
+                                   placeholder="e.g. JavaScript"
+                                   maxlength="80"
+                                   required>
+
+                        </div>
+
+                        <div>
+
+                            <label for="studyDate">Study Date</label>
+
+                            <input type="date"
+                                   id="studyDate"
+                                   required>
+
+                        </div>
+
+                        <div>
+
+                            <label for="studyTime">Study Time</label>
+
+                            <input type="time"
+                                   id="studyTime"
+                                   required>
+
+                        </div>
+
+                        <div>
+
+                            <label for="duration">Duration</label>
+
+                            <select id="duration" required>
+
+                                <option value="30">30 Minutes</option>
+                                <option value="60">1 Hour</option>
+                                <option value="90">1.5 Hours</option>
+                                <option value="120">2 Hours</option>
+                                <option value="150">2.5 Hours</option>
+                                <option value="180">3 Hours</option>
+                                <option value="240">4 Hours</option>
+
+                            </select>
+
+                        </div>
+
+                    </div>
+
+                    <button type="submit" class="primary-btn">
+                        + Add Study Session
+                    </button>
+
+                </form>
+
+                <div class="list-heading">
+
+                    <h3>Your Study Schedule</h3>
+
+                    <span>All your planned study sessions.</span>
+
+                </div>
+
+                <div id="sessionList" class="session-list"></div>
+
+            </section>
+
+            <!-- NOTES -->
+
+            <section id="notes" class="section panel">
+
+                <div class="section-heading">
+
+                    <div>
+
+                        <p class="eyebrow">YOUR PERSONAL SPACE</p>
+
+                        <h2>My Notes</h2>
+
+                        <p>Keep your ideas in one place.</p>
+
+                    </div>
+
+                </div>
+
+                <textarea id="notesArea"
+                          placeholder="Write your notes, ideas, reminders..."></textarea>
+
+                <p id="saveMessage" class="save-message">
+                    Your notes are saved automatically.
+                </p>
+
+            </section>
+
+            <!-- BACKUP AND RESTORE -->
+
+            <section id="backup" class="section panel">
+
+                <div class="section-heading">
+
+                    <div>
+
+                        <p class="eyebrow">PROTECT YOUR WORK</p>
+
+                        <h2>Data Backup & Restore</h2>
+
+                        <p>
+                            Download or restore your CampusHub information.
+                        </p>
+
+                    </div>
+
+                </div>
+
+                <div class="backup-grid">
+
+                    <div class="backup-card">
+
+                        <div class="backup-icon">⇩</div>
+
+                        <h3>Export Your Data</h3>
+
+                        <p>
+                            Download your tasks, study sessions
+                            and notes into one JSON backup file.
+                        </p>
+
+                        <button id="exportDataBtn"
+                                class="primary-btn"
+                                type="button">
+                            Download Backup
+                        </button>
+
+                    </div>
+
+                    <div class="backup-card">
+
+                        <div class="backup-icon">⇧</div>
+
+                        <h3>Import Your Data</h3>
+
+                        <p>
+                            Restore your information using a
+                            previously downloaded CampusHub backup.
+                        </p>
+
+                        <input type="file"
+                               id="importFileInput"
+                               accept=".json,application/json">
+
+                        <button id="importDataBtn"
+                                class="primary-btn"
+                                type="button">
+                            Restore Backup
+                        </button>
+
+                    </div>
+
+                    <div class="backup-card danger-card">
+
+                        <div class="backup-icon">⌫</div>
+
+                        <h3>Clear All Data</h3>
+
+                        <p>
+                            Remove your saved tasks, study sessions
+                            and notes. This action cannot be undone.
+                        </p>
+
+                        <button id="clearDataBtn"
+                                class="danger-action-btn"
+                                type="button">
+                            Clear All Data
+                        </button>
+
+                    </div>
+
+                </div>
+
+                <p id="backupMessage"
+                   class="backup-message"
+                   aria-live="polite">
+
+                    Your tasks, sessions and notes are
+                    stored in your account.
+
+                </p>
+
+            </section>
+
+            <!-- FOOTER -->
+
+            <footer>
+
+                <p>Made for students, with focus.</p>
+
+                <p>CampusHub © 2026</p>
+
+            </footer>
+
+        </main>
+
+    </div>
+
+    <script src="script.js"></script>
+
+</body>
+</html>
