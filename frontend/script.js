@@ -834,11 +834,20 @@ document.addEventListener("DOMContentLoaded", () => {
 
         toast.append(icon, text, close);
 
-        container.appendChild(toast);
+        // Keep only the latest notification. Cancel any pending timers
+        // from the previous toast so rapid actions cannot create a stack.
+        for (const previous of Array.from(container.children)) {
+            clearTimeout(previous._timeout);
+            clearTimeout(previous._removeTimeout);
+        }
+        container.replaceChildren(toast);
 
-        requestAnimationFrame(
-            () => toast.classList.add("show")
-        );
+        requestAnimationFrame(() => {
+            if (container.firstElementChild === toast &&
+                !toast.classList.contains("hide")) {
+                toast.classList.add("show");
+            }
+        });
 
         toast._timeout = window.setTimeout(
             () => dismissToast(toast),
@@ -864,7 +873,7 @@ document.addEventListener("DOMContentLoaded", () => {
             { once: true }
         );
 
-        window.setTimeout(
+        toast._removeTimeout = window.setTimeout(
             () => toast.remove(),
             350
         );
