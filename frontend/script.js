@@ -935,7 +935,11 @@ document.addEventListener("DOMContentLoaded", () => {
             setAuthMessage(
                 error.status === 401
                     ? "Incorrect email or password."
-                    : "Unable to sign in or load your data. Check that the backend is running and try again.",
+                    : error.backendConfiguration
+                        ? "The backend health endpoint is unavailable. Check the deployment configuration."
+                        : error.status === 429
+                            ? "Too many attempts. Wait before trying again."
+                            : "Unable to sign in or load your data. Check that the backend is running and try again.",
                 true
             );
 
@@ -3032,10 +3036,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
         if (subject === null) return;
 
-        if (!subject.trim()) {
+        if (!subject.trim() || subject.trim().length > 80) {
 
             showToast(
-                "Subject name cannot be empty.",
+                "Subject name must contain 1–80 characters.",
                 "error"
             );
 
@@ -3085,10 +3089,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
         );
 
-        if (!Number.isInteger(duration) || duration <= 0) {
+        if (!Number.isInteger(duration) || duration <= 0 || duration > 1440) {
 
             showToast(
-                "Duration must be a positive whole number.",
+                "Duration must be between 1 and 1440 minutes.",
                 "error"
             );
 

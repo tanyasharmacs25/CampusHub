@@ -10,7 +10,6 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/sessions")
-@CrossOrigin(origins = "*")
 public class StudySessionController {
 
     private final StudySessionService service;
@@ -68,3 +67,4 @@ public class StudySessionController {
         return ResponseEntity.noContent().build();
     }
 }
+
