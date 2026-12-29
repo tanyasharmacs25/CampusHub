@@ -273,6 +273,14 @@ document.addEventListener("DOMContentLoaded", () => {
         sessions = [];
 
         notesArea.value = "";
+        clearTimeout(libraryTimer);
+        noteLibrary = [];
+        libraryLoaded = false;
+        activeLibraryNoteId = null;
+        selectedLibraryNoteIds.clear();
+        $("libraryNoteList").replaceChildren();
+        $("libraryNoteTitle").value = "";
+        $("libraryNoteContent").value = "";
 
         taskList.replaceChildren();
         sessionList.replaceChildren();
@@ -528,12 +536,14 @@ document.addEventListener("DOMContentLoaded", () => {
         const [
             remoteTasks,
             remoteSessions,
-            remoteNotes
+            remoteNotes,
+            remoteLibrary
         ] = await Promise.all([
 
             apiRequest("/tasks"),
             apiRequest("/sessions"),
-            apiRequest("/notes")
+            apiRequest("/notes"),
+            apiRequest("/notes/library").catch(() => null)
 
         ]);
 
@@ -560,6 +570,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         lastSavedNote = notesArea.value;
         updateNoteWordCount();
+        acceptCloudLibrary(remoteLibrary);
 
         saveMessage.textContent =
             "Your notes are saved automatically to your account.";
@@ -756,6 +767,9 @@ document.addEventListener("DOMContentLoaded", () => {
         setWorkspaceBusy(true, "Signing out…");
 
         clearTimeout(notesTimer);
+        clearTimeout(libraryTimer);
+        await libraryQueue;
+        if (libraryDirty()) await saveLibraryToBackend();
 
         await noteQueue;
 
@@ -767,9 +781,9 @@ document.addEventListener("DOMContentLoaded", () => {
         if (ending) return;
 
         if (
-            notesArea.value !== lastSavedNote &&
+            (notesArea.value !== lastSavedNote || libraryDirty()) &&
             !confirm(
-                "Your latest note could not be saved. Sign out and discard the unsaved changes?"
+                "Some notes could not be saved. Download a backup first if you need to keep them. Sign out and discard unsaved changes?"
             )
         ) {
 
@@ -790,7 +804,7 @@ document.addEventListener("DOMContentLoaded", () => {
             !ending &&
             token &&
             (
-                mutationBusy ||
+                mutationBusy || libraryDirty() ||
                 notesArea.value !== lastSavedNote
             )
         ) {
@@ -817,6 +831,7 @@ document.addEventListener("DOMContentLoaded", () => {
         currentUser = null;
 
         clearTimeout(notesTimer);
+        clearTimeout(libraryTimer);
 
         clearTimeout(sessionTimer);
 
@@ -2513,6 +2528,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     async function flushNotesForBulk() {
 
+        await flushLibrary();
         clearTimeout(notesTimer);
 
         await noteQueue;
@@ -2527,6 +2543,393 @@ document.addEventListener("DOMContentLoaded", () => {
             );
         }
     }
+
+    // =========================================
+    // CLOUD NOTEBOOKS (separate from legacy Quick Note)
+    // =========================================
+    const LIBRARY_LIMIT = 1000000;
+    let noteLibrary = [];
+    let libraryRevision = 0;
+    let libraryLoaded = false;
+    let libraryConflict = false;
+    let libraryChanges = 0;
+    let librarySavedChanges = 0;
+    let libraryTimer = null;
+    let libraryQueue = Promise.resolve(true);
+    let activeLibraryNoteId = null;
+    let notebookDialogMode = "create";
+    const selectedLibraryNoteIds = new Set();
+    const libraryStatus = $("libraryStatus");
+    const libraryForm = $("notebookNameForm");
+    const libraryDialog = $("notebookNameDialog");
+    const libraryNotebookSelect = $("libraryNotebookSelect");
+
+    const libraryDirty = () => libraryChanges !== librarySavedChanges;
+    const libraryBytes = notebooks => new TextEncoder().encode(JSON.stringify(notebooks)).length;
+    const validUuid = id => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id);
+    const newNoteId = () => crypto.randomUUID();
+
+    function validNotebookCollection(notebooks) {
+        if (!Array.isArray(notebooks) || notebooks.length > 50) return false;
+        const notebookIds = new Set(), noteIds = new Set();
+        for (const notebook of notebooks) {
+            if (!notebook || !validUuid(notebook.id) || notebookIds.has(notebook.id) ||
+                typeof notebook.name !== "string" || !notebook.name.trim() ||
+                notebook.name.length > 80 || !Array.isArray(notebook.notes)) return false;
+            notebookIds.add(notebook.id);
+            for (const note of notebook.notes) {
+                if (!note || !validUuid(note.id) || noteIds.has(note.id) ||
+                    typeof note.title !== "string" || !note.title.trim() || note.title.length > 120 ||
+                    typeof note.content !== "string" || note.content.length > 20000 ||
+                    typeof note.updatedAt !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(note.updatedAt) ||
+                    !Number.isFinite(Date.parse(note.updatedAt))) return false;
+                noteIds.add(note.id);
+                if (noteIds.size > 250) return false;
+            }
+        }
+        return libraryBytes(notebooks) <= LIBRARY_LIMIT;
+    }
+
+    function validLibraryResponse(data) {
+        return data && Number.isSafeInteger(data.revision) && data.revision >= 0 &&
+            validNotebookCollection(data.notebooks);
+    }
+
+    function libraryNotes() {
+        return noteLibrary.flatMap(notebook => notebook.notes.map(note => ({ notebook, note })));
+    }
+
+    function activeLibraryNote() {
+        return libraryNotes().find(item => item.note.id === activeLibraryNoteId);
+    }
+
+    function setLibraryStatus(message, error = false) {
+        libraryStatus.textContent = message;
+        libraryStatus.classList.toggle("library-error", error);
+        $("retryLibrarySave").disabled = !libraryLoaded || libraryConflict || !libraryDirty();
+    }
+
+    function acceptCloudLibrary(data) {
+        clearTimeout(libraryTimer);
+        libraryLoaded = validLibraryResponse(data);
+        noteLibrary = libraryLoaded ? data.notebooks : [];
+        libraryRevision = libraryLoaded ? data.revision : 0;
+        libraryChanges = librarySavedChanges = 0;
+        libraryConflict = false;
+        activeLibraryNoteId = null;
+        selectedLibraryNoteIds.clear();
+        libraryNotebookSelect.value = "all";
+        $("libraryNoteSearch").value = "";
+        $("libraryNoteSort").value = "recent";
+        setLibraryStatus(libraryLoaded ? "Saved to your account." : "Cloud notebooks unavailable. Quick Note still works. Reload cloud notes after checking the backend.", !libraryLoaded);
+        renderNoteLibrary();
+        showLibraryEditor();
+    }
+
+    function setNotesMode(mode) {
+        const library = mode === "library";
+        $("quickNotePanel").hidden = library;
+        $("noteLibraryPanel").hidden = !library;
+        $("quickNoteTab").setAttribute("aria-pressed", String(!library));
+        $("noteLibraryTab").setAttribute("aria-pressed", String(library));
+    }
+
+    function renderNoteLibrary() {
+        const selected = libraryNotebookSelect.value || "all";
+        const opts = [["all", "All notebooks"], ...noteLibrary.map(n => [n.id, n.name])];
+        libraryNotebookSelect.replaceChildren(...opts.map(([id, name]) => {
+            const option = document.createElement("option");
+            option.value = id; option.textContent = name;
+            return option;
+        }));
+        libraryNotebookSelect.value = opts.some(([id]) => id === selected) ? selected : "all";
+        const selectedNotebook = noteLibrary.find(n => n.id === libraryNotebookSelect.value);
+        $("newNotebookBtn").disabled = !libraryLoaded;
+        $("renameNotebookBtn").disabled = !libraryLoaded || !selectedNotebook;
+        $("deleteNotebookBtn").disabled = !libraryLoaded || !selectedNotebook;
+        $("newLibraryNoteBtn").disabled = !libraryLoaded || !selectedNotebook;
+        $("libraryNoteSearch").disabled = !libraryLoaded;
+        $("libraryNoteSort").disabled = !libraryLoaded;
+        libraryNotebookSelect.disabled = !libraryLoaded;
+        const all = libraryNotes();
+        const liveIds = new Set(all.map(item => item.note.id));
+        for (const id of selectedLibraryNoteIds) if (!liveIds.has(id)) selectedLibraryNoteIds.delete(id);
+        $("librarySelectedCount").textContent = selectedLibraryNoteIds.size + " selected";
+        $("exportSelectedLibraryNotes").disabled = !libraryLoaded || !selectedLibraryNoteIds.size;
+        $("clearLibrarySelection").disabled = !selectedLibraryNoteIds.size;
+        $("libraryNotebookCount").textContent = noteLibrary.length + " notebooks · " + all.length + " notes";
+        const term = $("libraryNoteSearch").value.trim().toLowerCase();
+        const filtered = all.filter(({notebook,note}) =>
+            (libraryNotebookSelect.value === "all" || notebook.id === libraryNotebookSelect.value) &&
+            (note.title + " " + note.content + " " + notebook.name).toLowerCase().includes(term));
+        filtered.sort((a,b) => $("libraryNoteSort").value === "name" ?
+            a.note.title.localeCompare(b.note.title) :
+            b.note.updatedAt.localeCompare(a.note.updatedAt));
+        const list = $("libraryNoteList");
+        list.replaceChildren();
+        if (!filtered.length) {
+            const item = document.createElement("li");
+            item.className = "library-empty";
+            item.textContent = !libraryLoaded ? "Cloud notebooks not loaded." : !noteLibrary.length ?
+                "Create a notebook to start writing." : !all.length ?
+                "Select a notebook and add a note." : "No matching notes.";
+            list.appendChild(item);
+        }
+        for (const {notebook,note} of filtered) {
+            const item = document.createElement("li");
+            item.className = "library-note-row";
+            const check = document.createElement("input");
+            check.type = "checkbox";
+            check.checked = selectedLibraryNoteIds.has(note.id);
+            check.setAttribute("aria-label", "Select " + note.title + " for PDF");
+            check.addEventListener("change", () => {
+                if (check.checked) selectedLibraryNoteIds.add(note.id);
+                else selectedLibraryNoteIds.delete(note.id);
+                $("librarySelectedCount").textContent = selectedLibraryNoteIds.size + " selected";
+                $("exportSelectedLibraryNotes").disabled = !selectedLibraryNoteIds.size;
+                $("clearLibrarySelection").disabled = !selectedLibraryNoteIds.size;
+            });
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "library-note-link";
+            button.setAttribute("aria-pressed", String(note.id === activeLibraryNoteId));
+            const title = document.createElement("strong");
+            title.textContent = note.title;
+            const sub = document.createElement("span");
+            sub.textContent = notebook.name + " · " + new Date(note.updatedAt).toLocaleDateString("en-IN");
+            const preview = document.createElement("small");
+            preview.textContent = note.content.trim().slice(0, 90) || "Empty note";
+            button.append(title,sub,preview);
+            button.addEventListener("click", () => {
+                activeLibraryNoteId = note.id; renderNoteLibrary(); showLibraryEditor();
+            });
+            item.append(check,button);
+            list.appendChild(item);
+        }
+    }
+
+    function showLibraryEditor() {
+        const active = activeLibraryNote();
+        $("libraryEditor").hidden = !active;
+        $("libraryEditorEmpty").hidden = Boolean(active);
+        if (active) {
+            $("libraryEditorNotebook").textContent = active.notebook.name;
+            $("libraryNoteTitle").value = active.note.title;
+            $("libraryNoteContent").value = active.note.content;
+            updateLibraryWordCount();
+        } else {
+            $("libraryNoteTitle").value = "";
+            $("libraryNoteContent").value = "";
+        }
+    }
+
+    function updateLibraryWordCount() {
+        const value = $("libraryNoteContent").value;
+        const count = value.trim() ? value.trim().split(/\s+/).length : 0;
+        $("libraryWordCount").textContent = count + " words · " + value.length + " / 20,000 characters";
+    }
+
+    function markLibraryDirty(immediate = false) {
+        libraryChanges++;
+        setLibraryStatus(libraryConflict ? "Conflict: download a backup of your draft, then reload cloud notes." : "Unsaved changes…", libraryConflict);
+        clearTimeout(libraryTimer);
+        if (!libraryConflict) {
+            if (immediate) saveLibraryToBackend();
+            else libraryTimer = setTimeout(saveLibraryToBackend, 700);
+        }
+    }
+
+    function saveLibraryToBackend() {
+        libraryQueue = libraryQueue.then(async () => {
+            if (!token || ending || !libraryLoaded || libraryConflict) return false;
+            if (!libraryDirty()) return true;
+            if (!validNotebookCollection(noteLibrary)) {
+                setLibraryStatus("Library limit reached. Export a backup, then remove some content. Changes are not saved.", true);
+                return false;
+            }
+            const version = libraryChanges;
+            const snapshot = JSON.parse(JSON.stringify(noteLibrary));
+            const revision = libraryRevision;
+            try {
+                const response = await apiRequest("/notes/library", "PUT", { revision, notebooks: snapshot });
+                if (!validLibraryResponse(response) || response.revision !== revision + 1) throw new Error("Invalid save response");
+                libraryRevision = response.revision;
+                librarySavedChanges = version;
+                setLibraryStatus(libraryDirty() ? "Unsaved changes…" : "✓ Notes saved to your account.");
+                return true;
+            } catch (error) {
+                if (!ending) {
+                    libraryConflict = error.status === 409;
+                    setLibraryStatus(libraryConflict ?
+                        "Cloud notes changed on another device. Download a backup of your draft, then reload cloud notes." :
+                        "Not saved. Check your connection and retry.", true);
+                }
+                return false;
+            }
+        });
+        return libraryQueue;
+    }
+
+    async function flushLibrary() {
+        clearTimeout(libraryTimer);
+        await libraryQueue;
+        if (!libraryLoaded) throw new Error("Cloud notebooks unavailable. Reload cloud notes first.");
+        if (libraryDirty() && !await saveLibraryToBackend()) throw new Error("Notebook changes could not be saved.");
+    }
+
+    async function replaceLibraryOnServer(notebooks) {
+        const response = await apiRequest("/notes/library", "PUT", { revision: libraryRevision, notebooks });
+        if (!validLibraryResponse(response) || response.revision !== libraryRevision + 1) throw new Error("Invalid note library response");
+        acceptCloudLibrary(response);
+    }
+
+    async function reloadLibrary() {
+        if (libraryDirty() && !confirm("Reloading replaces unsaved local notebook changes. Download a backup first if you want to keep them. Continue?")) return;
+        clearTimeout(libraryTimer);
+        await libraryQueue;
+        try {
+            const response = await apiRequest("/notes/library");
+            if (!validLibraryResponse(response)) throw new Error("Invalid notebook response");
+            acceptCloudLibrary(response);
+        } catch (error) {
+            if (!ending) setLibraryStatus("Could not reload cloud notes. Your local draft has not been replaced.", true);
+        }
+    }
+
+    function openNotebookDialog(mode) {
+        if (!libraryLoaded || mutationBusy || ending) return;
+        const notebook = noteLibrary.find(n => n.id === libraryNotebookSelect.value);
+        if (mode === "rename" && !notebook) return;
+        if (mode === "create" && noteLibrary.length >= 50) { showToast("Maximum 50 notebooks.", "error"); return; }
+        notebookDialogMode = mode;
+        $("notebookDialogHeading").textContent = mode === "rename" ? "Rename notebook" : "Create notebook";
+        $("notebookNameInput").value = mode === "rename" ? notebook.name : "";
+        $("notebookNameError").textContent = "";
+        libraryDialog.showModal();
+        $("notebookNameInput").focus();
+    }
+
+    function submitNotebook(event) {
+        event.preventDefault();
+        if (!libraryLoaded || mutationBusy || ending) return;
+        const name = $("notebookNameInput").value.trim();
+        const selected = noteLibrary.find(n => n.id === libraryNotebookSelect.value);
+        if (!name || name.length > 80 || noteLibrary.some(n => n.name.toLowerCase() === name.toLowerCase() && (notebookDialogMode === "create" || n !== selected))) {
+            $("notebookNameError").textContent = "Enter a unique notebook name (1–80 characters).";
+            return;
+        }
+        if (notebookDialogMode === "rename") {
+            if (!selected) return;
+            const previousName = selected.name;
+            selected.name = name;
+            if (libraryBytes(noteLibrary) > LIBRARY_LIMIT) {
+                selected.name = previousName;
+                $("notebookNameError").textContent = "Library storage limit reached.";
+                return;
+            }
+        } else {
+            if (noteLibrary.length >= 50) return;
+            const notebook = { id: newNoteId(), name, notes: [] };
+            noteLibrary.push(notebook);
+            if (libraryBytes(noteLibrary) > LIBRARY_LIMIT) {
+                noteLibrary.pop();
+                $("notebookNameError").textContent = "Library storage limit reached.";
+                return;
+            }
+            // Render once to create the new option, then select it.
+            renderNoteLibrary();
+            libraryNotebookSelect.value = notebook.id;
+            activeLibraryNoteId = null;
+        }
+        libraryDialog.close();
+        renderNoteLibrary();
+        showLibraryEditor();
+        markLibraryDirty(true);
+    }
+
+    function addLibraryNote() {
+        if (!libraryLoaded || mutationBusy || ending) return;
+        const notebook = noteLibrary.find(n => n.id === libraryNotebookSelect.value);
+        if (!notebook) { showToast("Choose a notebook first.", "info"); return; }
+        if (libraryNotes().length >= 250) { showToast("Maximum 250 notes.", "error"); return; }
+        const note = { id: newNoteId(), title: "Untitled note", content: "", updatedAt: new Date().toISOString() };
+        notebook.notes.push(note);
+        if (libraryBytes(noteLibrary) > LIBRARY_LIMIT) { notebook.notes.pop(); showToast("Library storage limit reached.", "error"); return; }
+        activeLibraryNoteId = note.id;
+        $("libraryNoteSearch").value = "";
+        renderNoteLibrary();
+        showLibraryEditor();
+        $("libraryNoteTitle").focus();
+        markLibraryDirty(true);
+    }
+
+    function editLibraryNote() {
+        const active = activeLibraryNote();
+        if (!active || !libraryLoaded || mutationBusy || ending) return;
+        const old = { ...active.note };
+        const title = $("libraryNoteTitle").value.trim() || "Untitled note";
+        const content = $("libraryNoteContent").value;
+        if (title === old.title && content === old.content) return;
+        Object.assign(active.note, {title, content, updatedAt: new Date().toISOString()});
+        if (!validNotebookCollection(noteLibrary)) {
+            Object.assign(active.note, old);
+            showLibraryEditor();
+            showToast("Note or library storage limit reached.", "error");
+            return;
+        }
+        updateLibraryWordCount();
+        renderNoteLibrary();
+        markLibraryDirty();
+    }
+
+    function deleteLibraryNote() {
+        const active = activeLibraryNote();
+        if (!active || !libraryLoaded || mutationBusy || ending ||
+            !confirm("Delete this note permanently?")) return;
+        active.notebook.notes = active.notebook.notes.filter(n => n.id !== active.note.id);
+        activeLibraryNoteId = null;
+        renderNoteLibrary(); showLibraryEditor(); markLibraryDirty(true);
+    }
+
+    function deleteNotebook() {
+        const notebook = noteLibrary.find(n => n.id === libraryNotebookSelect.value);
+        if (!notebook || !libraryLoaded || mutationBusy || ending ||
+            !confirm("Delete this notebook and its " + notebook.notes.length + " notes permanently?")) return;
+        noteLibrary = noteLibrary.filter(n => n.id !== notebook.id);
+        libraryNotebookSelect.value = "all";
+        if (!activeLibraryNote()) activeLibraryNoteId = null;
+        renderNoteLibrary(); showLibraryEditor(); markLibraryDirty(true);
+    }
+
+    $("quickNoteTab").addEventListener("click", () => setNotesMode("quick"));
+    $("noteLibraryTab").addEventListener("click", () => setNotesMode("library"));
+    $("newNotebookBtn").addEventListener("click", () => openNotebookDialog("create"));
+    $("renameNotebookBtn").addEventListener("click", () => openNotebookDialog("rename"));
+    $("deleteNotebookBtn").addEventListener("click", deleteNotebook);
+    $("newLibraryNoteBtn").addEventListener("click", addLibraryNote);
+    $("deleteLibraryNoteBtn").addEventListener("click", deleteLibraryNote);
+    $("notebookDialogClose").addEventListener("click", () => libraryDialog.close());
+    $("notebookDialogCancel").addEventListener("click", () => libraryDialog.close());
+    libraryForm.addEventListener("submit", submitNotebook);
+    libraryNotebookSelect.addEventListener("change", () => {
+        const active = activeLibraryNote();
+        if (active && libraryNotebookSelect.value !== "all" && active.notebook.id !== libraryNotebookSelect.value) {
+            activeLibraryNoteId = null; showLibraryEditor();
+        }
+        renderNoteLibrary();
+    });
+    $("libraryNoteSearch").addEventListener("input", renderNoteLibrary);
+    $("libraryNoteSort").addEventListener("change", renderNoteLibrary);
+    $("libraryNoteTitle").addEventListener("input", editLibraryNote);
+    $("libraryNoteTitle").addEventListener("blur", () => {
+        const active = activeLibraryNote();
+        if (active) $("libraryNoteTitle").value = active.note.title;
+    });
+    $("libraryNoteContent").addEventListener("input", editLibraryNote);
+    $("retryLibrarySave").addEventListener("click", () => saveLibraryToBackend());
+    $("reloadLibraryBtn").addEventListener("click", runMutation(reloadLibrary));
+    $("clearLibrarySelection").addEventListener("click", () => { selectedLibraryNoteIds.clear(); renderNoteLibrary(); });
+
 
     // =========================================
     // BACKUP MESSAGES
@@ -2554,12 +2957,16 @@ document.addEventListener("DOMContentLoaded", () => {
     function exportData() {
 
         try {
+            if (!libraryLoaded) {
+                showBackupMessage("Cloud notebooks are not loaded. Reload them before exporting a complete backup.", "error");
+                return;
+            }
 
             const backup = {
 
                 app: "CampusHub",
 
-                version: 1,
+                version: 2,
 
                 exportedAt: new Date().toISOString(),
 
@@ -2567,7 +2974,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 sessions,
 
-                notes: notesArea.value
+                notes: notesArea.value,
+                notebooks: noteLibrary
 
             };
 
@@ -2639,7 +3047,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
             data.app !== "CampusHub" ||
 
-            data.version !== 1
+            ![1, 2].includes(data.version)
 
         ) return false;
 
@@ -2700,7 +3108,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         ));
 
-        return validTasks && validSessions;
+        return validTasks && validSessions && (data.version === 1 || validNotebookCollection(data.notebooks));
     }
 
     // =========================================
@@ -2710,7 +3118,8 @@ document.addEventListener("DOMContentLoaded", () => {
     async function replaceBackendData(
         newTasks,
         newSessions,
-        newNotes
+        newNotes,
+        newNotebooks
     ) {
 
         const [oldTasks, oldSessions] =
@@ -2790,6 +3199,9 @@ document.addEventListener("DOMContentLoaded", () => {
             "PUT",
             { content: newNotes }
         );
+
+        // Version 1 backups do not contain notebooks; leave those untouched.
+        if (newNotebooks !== undefined) await replaceLibraryOnServer(newNotebooks);
 
         // Delete previous items after replacements exist.
 
@@ -2881,7 +3293,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
             if (!confirm(
 
-                "Restoring will replace your current account data. Download a backup first. A failed restore can leave partial changes. Continue?"
+                (backup.version === 1
+                    ? "This older backup replaces tasks, study sessions and Quick Note, but preserves your notebooks."
+                    : "Restoring replaces tasks, study sessions, Quick Note and notebooks.") +
+                " Download a backup first. A failed restore can leave partial changes. Continue?"
 
             )) {
 
@@ -2923,7 +3338,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 restoredSessions,
 
-                backup.notes
+                backup.notes,
+                backup.version === 2 ? backup.notebooks : undefined
 
             );
 
@@ -2966,7 +3382,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (
                 token &&
                 !ending &&
-                notesArea.value === lastSavedNote
+                notesArea.value === lastSavedNote && !libraryDirty()
             ) {
 
                 try {
@@ -3012,6 +3428,8 @@ document.addEventListener("DOMContentLoaded", () => {
         try {
 
             await flushNotesForBulk();
+
+            await replaceLibraryOnServer([]);
 
             const remoteTasks =
                 await apiRequest("/tasks");
@@ -3087,7 +3505,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (
                 token &&
                 !ending &&
-                notesArea.value === lastSavedNote
+                notesArea.value === lastSavedNote && !libraryDirty()
             ) {
 
                 try {
@@ -3207,7 +3625,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     function openPageSearch() {
         if (!token || ending || mutationBusy || workspace.hidden ||
-            pageSearchDialog.open || $("notesPdfDialog").open || taskEditDialog.open) return;
+            pageSearchDialog.open || $("notesPdfDialog").open || taskEditDialog.open || libraryDialog.open) return;
         pageSearchInput.value = "";
         filterPageSearch();
         pageSearchDialog.showModal();
@@ -3232,7 +3650,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     document.addEventListener("keydown", event => {
         if ((event.ctrlKey || event.metaKey) && event.key?.toLowerCase() === "k" &&
-            token && !ending && !workspace.hidden && !mutationBusy && !$("notesPdfDialog").open && !taskEditDialog.open) {
+            token && !ending && !workspace.hidden && !mutationBusy && !$("notesPdfDialog").open && !taskEditDialog.open && !libraryDialog.open) {
             event.preventDefault();
             openPageSearch();
         }
@@ -3254,28 +3672,48 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const pdfDialog = $("notesPdfDialog");
     let selectedNoteText = "";
+    let entireNoteText = "";
     let printCleanup = null;
 
-    $("exportNotesPdf").addEventListener("click", () => {
-        if (!token || ending || !notesArea.value.trim()) {
-            showToast("Write a note before exporting.", "info");
+    function openNotePdf(title, content, selected = "", multiple = false) {
+        if (!token || ending || !content.trim()) {
+            showToast("Write or select non-empty notes before exporting.", "info");
             return;
         }
-        selectedNoteText = notesArea.value.slice(notesArea.selectionStart, notesArea.selectionEnd);
+        entireNoteText = content;
+        selectedNoteText = selected;
+        $("pdfTitle").value = title.slice(0, 100) || "My study notes";
+        $("pdfAllOption").textContent = multiple ? "All selected notes" : "Entire note";
         $("pdfSelectedOption").disabled = !selectedNoteText.trim();
         $("pdfScope").value = selectedNoteText.trim() ? "selected" : "all";
         $("pdfMessage").textContent = "";
         pdfDialog.showModal();
+    }
+
+    $("exportNotesPdf").addEventListener("click", () => {
+        openNotePdf("My study notes", notesArea.value, notesArea.value.slice(notesArea.selectionStart, notesArea.selectionEnd));
+    });
+    $("exportLibraryNote").addEventListener("click", () => {
+        const active = activeLibraryNote();
+        const editor = $("libraryNoteContent");
+        if (active) openNotePdf(active.note.title, editor.value, editor.value.slice(editor.selectionStart, editor.selectionEnd));
+    });
+    $("exportSelectedLibraryNotes").addEventListener("click", () => {
+        const chosen = libraryNotes().filter(({note}) => selectedLibraryNoteIds.has(note.id));
+        if (!chosen.length) return;
+        const content = chosen.map(({notebook,note}) =>
+            notebook.name + " / " + note.title + "\n\n" + (note.content || "(Empty note)")).join("\n\n" + "—".repeat(18) + "\n\n");
+        openNotePdf("Selected study notes", content, "", true);
     });
     $("pdfClose").addEventListener("click", () => pdfDialog.close());
     $("pdfCancel").addEventListener("click", () => pdfDialog.close());
-    pdfDialog.addEventListener("close", () => { selectedNoteText = ""; });
+    pdfDialog.addEventListener("close", () => { selectedNoteText = ""; entireNoteText = ""; });
 
     $("notesPdfForm").addEventListener("submit", event => {
         event.preventDefault();
         if (!token || ending || printCleanup) return;
         const title = $("pdfTitle").value.trim();
-        const content = $("pdfScope").value === "selected" ? selectedNoteText : notesArea.value;
+        const content = $("pdfScope").value === "selected" ? selectedNoteText : entireNoteText;
         if (!title || !content.trim()) {
             $("pdfMessage").textContent = "Enter a title and select non-empty notes.";
             return;

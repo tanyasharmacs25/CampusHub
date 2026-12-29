@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#7657e8">
     <title>CampusHub | Student Workspace</title>
-    <link rel="stylesheet" href="style.css?v=3.2.1">
+    <link rel="stylesheet" href="style.css?v=3.3">
 </head>
 <body>
 
@@ -885,14 +885,76 @@
 
                 </div>
 
-                <div class="notes-tools">
-                    <label for="notesArea">Note editor</label>
-                    <button id="exportNotesPdf" type="button" class="primary-btn">↓ Export PDF</button>
+                <div class="notes-mode-switch task-view-switch" role="group" aria-label="Notes workspace">
+                    <button id="quickNoteTab" type="button" aria-pressed="true">Quick Note</button>
+                    <button id="noteLibraryTab" type="button" aria-pressed="false">Notebooks</button>
                 </div>
-                <textarea id="notesArea" placeholder="Write your notes, ideas, reminders..." spellcheck="true"></textarea>
-                <div class="notes-status">
-                    <p id="saveMessage" class="save-message" aria-live="polite">Your notes are saved automatically.</p>
-                    <span id="noteWordCount">0 words</span>
+                <div id="quickNotePanel">
+                    <div class="notes-tools">
+                        <label for="notesArea">Quick Note — your original note</label>
+                        <button id="exportNotesPdf" type="button" class="primary-btn">↓ Export PDF</button>
+                    </div>
+                    <textarea id="notesArea" placeholder="Write your notes, ideas, reminders..." spellcheck="true"></textarea>
+                    <div class="notes-status">
+                        <p id="saveMessage" class="save-message" aria-live="polite">Your notes are saved automatically.</p>
+                        <span id="noteWordCount">0 words</span>
+                    </div>
+                </div>
+                <div id="noteLibraryPanel" hidden>
+                    <div class="library-toolbar">
+                        <div>
+                            <h3>Study notebooks</h3>
+                            <p id="libraryNotebookCount">0 notebooks · 0 notes</p>
+                        </div>
+                        <button id="newNotebookBtn" class="primary-btn" type="button" disabled>+ Notebook</button>
+                    </div>
+                    <div class="library-sync">
+                        <p id="libraryStatus" role="status">Loading cloud notebooks…</p>
+                        <div>
+                            <button id="retryLibrarySave" class="theme-toggle" type="button" disabled>Retry save</button>
+                            <button id="reloadLibraryBtn" class="theme-toggle" type="button">Reload cloud notes</button>
+                        </div>
+                    </div>
+                    <div class="library-workspace">
+                        <aside class="library-sidebar" aria-label="Notebook and note list">
+                            <label for="libraryNotebookSelect">Notebook</label>
+                            <select id="libraryNotebookSelect"><option value="all">All notebooks</option></select>
+                            <div class="library-buttons">
+                                <button id="renameNotebookBtn" class="theme-toggle" type="button" disabled>Rename</button>
+                                <button id="deleteNotebookBtn" class="theme-toggle library-danger" type="button" disabled>Delete</button>
+                            </div>
+                            <button id="newLibraryNoteBtn" class="primary-btn" type="button" disabled>+ New note</button>
+                            <input id="libraryNoteSearch" type="search" aria-label="Search notebooks and notes" placeholder="Search notes…">
+                            <select id="libraryNoteSort" aria-label="Sort notes"><option value="recent">Recently updated</option><option value="name">Title A–Z</option></select>
+                            <div class="library-selection">
+                                <span id="librarySelectedCount">0 selected</span>
+                                <button id="clearLibrarySelection" class="theme-toggle" type="button" disabled>Clear</button>
+                                <button id="exportSelectedLibraryNotes" class="theme-toggle" type="button" disabled>↓ PDF</button>
+                            </div>
+                            <ul id="libraryNoteList" class="library-note-list"></ul>
+                        </aside>
+                        <div class="library-editor-space">
+                            <div id="libraryEditorEmpty" class="library-editor-empty">
+                                <h3>Open or create a note</h3>
+                                <p>Choose a notebook and create a note, or select an existing note from the list.</p>
+                            </div>
+                            <div id="libraryEditor" hidden>
+                                <div class="library-editor-top">
+                                    <span id="libraryEditorNotebook"></span>
+                                    <div class="library-buttons">
+                                        <button id="exportLibraryNote" class="primary-btn" type="button">↓ Export PDF</button>
+                                        <button id="deleteLibraryNoteBtn" class="theme-toggle library-danger" type="button">Delete note</button>
+                                    </div>
+                                </div>
+                                <label class="sr-only" for="libraryNoteTitle">Note title</label>
+                                <input id="libraryNoteTitle" type="text" maxlength="120" placeholder="Note title">
+                                <label class="sr-only" for="libraryNoteContent">Note content</label>
+                                <textarea id="libraryNoteContent" maxlength="20000" placeholder="Start writing your study notes…" spellcheck="true"></textarea>
+                                <p id="libraryWordCount" class="library-word-count">0 words</p>
+                            </div>
+                        </div>
+                    </div>
+                    <p class="library-limit">Up to 50 notebooks and 250 notes, 20,000 characters per note, with a shared 1 MB cloud storage limit.</p>
                 </div>
 
             </section>
@@ -1055,6 +1117,15 @@
                 <div class="pdf-actions"><button id="taskEditCancel" type="button" class="theme-toggle">Cancel</button><button type="submit" class="primary-btn">Save changes</button></div>
             </form>
         </dialog>
+        <dialog id="notebookNameDialog" class="pdf-dialog" aria-labelledby="notebookDialogHeading">
+            <form id="notebookNameForm">
+                <div class="pdf-heading"><h2 id="notebookDialogHeading">Create notebook</h2><button id="notebookDialogClose" type="button" class="dialog-close" aria-label="Close notebook dialog">×</button></div>
+                <label for="notebookNameInput">Notebook name</label>
+                <input id="notebookNameInput" type="text" placeholder="e.g. Java Programming" maxlength="80" required>
+                <p id="notebookNameError" class="task-category-error" role="status"></p>
+                <div class="pdf-actions"><button id="notebookDialogCancel" type="button" class="theme-toggle">Cancel</button><button type="submit" class="primary-btn">Save notebook</button></div>
+            </form>
+        </dialog>
         <dialog id="notesPdfDialog" class="pdf-dialog" aria-labelledby="pdfHeading">
             <form id="notesPdfForm">
                 <div class="pdf-heading"><h2 id="pdfHeading">Export notes as PDF</h2><button type="button" id="pdfClose" class="dialog-close" aria-label="Close PDF export">×</button></div>
@@ -1062,7 +1133,7 @@
                 <label for="pdfTitle">Document title / suggested filename</label>
                 <input id="pdfTitle" type="text" maxlength="100" value="My study notes" required>
                 <label for="pdfScope">Content</label>
-                <select id="pdfScope"><option value="all">Entire note</option><option id="pdfSelectedOption" value="selected">Selected text</option></select>
+                <select id="pdfScope"><option id="pdfAllOption" value="all">Entire note</option><option id="pdfSelectedOption" value="selected">Selected text</option></select>
                 <div class="pdf-grid">
                     <div><label for="pdfPaper">Paper size</label><select id="pdfPaper"><option value="A4">A4</option><option value="Letter">Letter</option></select></div>
                     <div><label for="pdfOrientation">Orientation</label><select id="pdfOrientation"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></div>
@@ -1072,13 +1143,13 @@
                 <label class="pdf-checkbox"><input id="pdfIncludeDate" type="checkbox" checked> Include today's date</label>
                 <p id="pdfMessage" class="pdf-message" role="status"></p>
                 <div class="pdf-actions"><button id="pdfCancel" type="button" class="theme-toggle">Cancel</button><button type="submit" class="primary-btn">Save as PDF</button></div>
-                <small>In the print dialog, choose “Save as PDF” as the destination. Your notes stay on your device.</small>
+                <small>In the print dialog, choose “Save as PDF” as the destination. PDF formatting happens in your browser.</small>
             </form>
         </dialog>
 
     </div>
 
-    <script src="script.js?v=3.2.1"></script>
+    <script src="script.js?v=3.3"></script>
 
 </body>
 </html>
