@@ -16,7 +16,7 @@
 - Validate study session subject, date, time and duration before writes without modifying the database schema.
 - Provide clearer login configuration/rate-limit messages and client-side validation for edited study sessions.
 - Add CORS, invalid-input and cross-account study/quick-note integration tests.
-- Add browser smoke test and screenshot CI job using synthetic data (not real accounts). Consult the workflow results before merging.
+- Add browser smoke test and screenshot CI job using synthetic data (not real accounts). [CI run 52583045293](https://github.com/tanyasharmacs25/CampusHub/actions/runs/52583045293) passed all three jobs: 14 integration tests each on H2 and disposable MySQL, frontend JavaScript checks, and browser smoke tests of eight views at 1440, 768 and 390px. Seven synthetic-data screenshots were generated, reviewed and added to the README.
 
 ## Known limitations
 
