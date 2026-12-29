@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#7657e8">
     <title>CampusHub | Student Workspace</title>
-    <link rel="stylesheet" href="style.css?v=3.3">
+    <link rel="stylesheet" href="style.css?v=3.4">
 </head>
 <body>
 
@@ -183,6 +183,10 @@
 
                 <a href="#planner" class="nav-link" aria-label="Study Planner" title="Study Planner">
                     <span class="nav-icon" aria-hidden="true">▣</span><span class="nav-text">Study Planner</span>
+                </a>
+
+                <a href="#focus" class="nav-link" aria-label="Focus Timer" title="Focus Timer">
+                    <span class="nav-icon" aria-hidden="true">◷</span><span class="nav-text">Focus Timer</span>
                 </a>
 
                 <a href="#notes" class="nav-link" aria-label="My Notes" title="My Notes">
@@ -367,6 +371,7 @@
                 <div class="quick-grid">
                     <a class="quick-card" href="#tasks"><span class="quick-icon purple" aria-hidden="true">✓</span><span><strong>Manage tasks</strong><small>Add, edit or complete tasks</small></span><span class="quick-arrow" aria-hidden="true">→</span></a>
                     <a class="quick-card" href="#planner"><span class="quick-icon green" aria-hidden="true">▣</span><span><strong>Study planner</strong><small>Schedule your next session</small></span><span class="quick-arrow" aria-hidden="true">→</span></a>
+                    <a class="quick-card" href="#focus"><span class="quick-icon purple" aria-hidden="true">◷</span><span><strong>Focus timer</strong><small id="focusDashboardStatus">Start a focused study block</small></span><span class="quick-arrow" aria-hidden="true">→</span></a>
                     <a class="quick-card" href="#notes"><span class="quick-icon orange" aria-hidden="true">▤</span><span><strong>My notes</strong><small>Write, save or export notes</small></span><span class="quick-arrow" aria-hidden="true">→</span></a>
                 </div>
             </section>
@@ -869,6 +874,65 @@
 
             </section>
 
+            <!-- FOCUS TIMER -->
+            <section id="focus" class="section panel focus-section" data-view="focus" hidden>
+                <div class="section-heading">
+                    <div><h2>Focus with Pomodoro</h2><p>Study in focused blocks, with time to rest in between.</p></div>
+                </div>
+                <div class="focus-workspace">
+                    <div class="focus-timer-card">
+                        <div class="focus-mode-switch task-view-switch" role="group" aria-label="Choose timer mode">
+                            <button id="focusModeFocus" type="button" aria-pressed="true">Focus</button>
+                            <button id="focusModeShort" type="button" aria-pressed="false">Short break</button>
+                            <button id="focusModeLong" type="button" aria-pressed="false">Long break</button>
+                        </div>
+                        <div class="focus-dial-wrap">
+                            <div id="focusDial" class="focus-dial" aria-hidden="true"></div>
+                            <div class="focus-dial-content">
+                                <span id="focusModeLabel">Focus</span>
+                                <strong id="focusCountdown" role="timer" aria-live="off">25:00</strong>
+                                <span id="focusTimerStatus" role="status">Ready to start</span>
+                            </div>
+                        </div>
+                        <div class="focus-timer-actions">
+                            <button id="focusMainBtn" class="primary-btn" type="button">Start focus</button>
+                            <button id="focusResetBtn" class="theme-toggle" type="button" disabled>Reset</button>
+                        </div>
+                        <div class="focus-rounds">
+                            <span id="focusRounds">0 / 4 rounds</span>
+                            <div class="focus-round-dots" aria-hidden="true"><span id="focusRound1"></span><span id="focusRound2"></span><span id="focusRound3"></span><span id="focusRound4"></span></div>
+                        </div>
+                        <label class="focus-subject-label" for="focusSubject">What are you working on? <span>(optional)</span></label>
+                        <input id="focusSubject" type="text" maxlength="80" placeholder="e.g. Practice Java arrays">
+                    </div>
+                    <div class="focus-side">
+                        <div class="focus-today-grid">
+                            <div class="focus-stat"><span>Focus sessions today</span><strong id="focusTodayCount">0</strong></div>
+                            <div class="focus-stat"><span>Focus time today</span><strong id="focusTodayMinutes">0 min</strong></div>
+                        </div>
+                        <div class="focus-settings-card">
+                            <h3>Timer settings</h3>
+                            <form id="focusSettingsForm">
+                                <label for="focusMinutesInput">Focus <small>minutes</small></label>
+                                <input id="focusMinutesInput" type="number" min="1" max="90" step="1" value="25" required>
+                                <label for="shortBreakInput">Short break <small>minutes</small></label>
+                                <input id="shortBreakInput" type="number" min="1" max="30" step="1" value="5" required>
+                                <label for="longBreakInput">Long break <small>minutes</small></label>
+                                <input id="longBreakInput" type="number" min="1" max="60" step="1" value="15" required>
+                                <button id="focusApplySettings" class="primary-btn" type="submit">Save durations</button>
+                            </form>
+                            <p>After four focus rounds, take a longer break. Start each new interval when you're ready.</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="focus-history">
+                    <div class="list-heading"><h3>Recent focus sessions</h3><span id="focusHistoryCount">0 saved</span></div>
+                    <ul id="focusHistoryList" class="focus-history-list"></ul>
+                </div>
+                <p id="focusStorageNotice" class="focus-storage-note">Timer and history are saved in this browser for your account. Backups include settings and completed focus history.</p>
+                <p class="focus-storage-note">Timer history is separate from your study planner. Completion alerts appear while the workspace is open, or when you return.</p>
+            </section>
+
             <!-- NOTES -->
 
             <section id="notes" class="section panel" data-view="notes" hidden>
@@ -986,8 +1050,7 @@
                         <h3>Export Your Data</h3>
 
                         <p>
-                            Download your tasks, study sessions
-                            and notes into one JSON backup file.
+                            Download your tasks, study sessions, notes and focus history into one JSON backup file.
                         </p>
 
                         <button id="exportDataBtn"
@@ -1028,8 +1091,7 @@
                         <h3>Clear All Data</h3>
 
                         <p>
-                            Remove your saved tasks, study sessions
-                            and notes. This action cannot be undone.
+                            Remove your saved tasks, study sessions, notes and browser-local focus history. This action cannot be undone.
                         </p>
 
                         <button id="clearDataBtn"
@@ -1069,6 +1131,7 @@
             <a href="#dashboard"><span aria-hidden="true">▦</span>Home</a>
             <a href="#tasks"><span aria-hidden="true">✓</span>Tasks</a>
             <a href="#planner"><span aria-hidden="true">▣</span>Planner</a>
+            <a href="#focus"><span aria-hidden="true">◷</span>Focus</a>
             <a href="#notes"><span aria-hidden="true">▤</span>Notes</a>
         </nav>
         <dialog id="pageSearchDialog" class="page-search-dialog" aria-labelledby="pageSearchHeading">
@@ -1083,6 +1146,7 @@
                 <button id="jumpAnalytics" type="button"><span aria-hidden="true">▥</span>Analytics<span aria-hidden="true">→</span></button>
                 <button id="jumpTasks" type="button"><span aria-hidden="true">✓</span>My Tasks<span aria-hidden="true">→</span></button>
                 <button id="jumpPlanner" type="button"><span aria-hidden="true">▣</span>Study Planner<span aria-hidden="true">→</span></button>
+                <button id="jumpFocus" type="button"><span aria-hidden="true">◷</span>Focus Timer<span aria-hidden="true">→</span></button>
                 <button id="jumpNotes" type="button"><span aria-hidden="true">▤</span>My Notes<span aria-hidden="true">→</span></button>
                 <button id="jumpBackup" type="button"><span aria-hidden="true">⇩</span>Backup &amp; Restore<span aria-hidden="true">→</span></button>
                 <p id="pageSearchEmpty" hidden>No matching page. Try a different search.</p>
@@ -1149,7 +1213,7 @@
 
     </div>
 
-    <script src="script.js?v=3.3"></script>
+    <script src="script.js?v=3.4"></script>
 
 </body>
 </html>

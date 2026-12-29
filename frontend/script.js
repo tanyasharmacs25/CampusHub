@@ -140,6 +140,7 @@ document.addEventListener("DOMContentLoaded", () => {
         authScreen.hidden = true;
         workspace.hidden = false;
         workspace.inert = false;
+        loadFocusState();
         navigateTo(routeFromHash(), false);
         updateNoteWordCount();
         clearTimeout(sessionTimer);
@@ -254,6 +255,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (ending) return;
 
         ending = true;
+        clearFocusMemory();
         setWorkspaceBusy(false);
         clearTimeout(authSlowTimer);
         clearStoredSession();
@@ -818,6 +820,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // Prevent cached private dashboards after logout.
 
     window.addEventListener("pagehide", () => {
+        stopFocusTick();
         clearTimeout(authSlowTimer);
         clearTimeout(operationTimer);
         $("operationStatus").hidden = true;
@@ -2932,6 +2935,336 @@ document.addEventListener("DOMContentLoaded", () => {
 
 
     // =========================================
+    // ACCOUNT-SPECIFIC POMODORO TIMER
+    // =========================================
+    const focusModes = ["focus", "short", "long"];
+    const focusLabels = { focus: "Focus", short: "Short break", long: "Long break" };
+    const defaultFocusSettings = { focus: 25, short: 5, long: 15 };
+    const focusLimits = { focus: 90, short: 30, long: 60 };
+    const focusModeButtons = { focus: $("focusModeFocus"), short: $("focusModeShort"), long: $("focusModeLong") };
+    const focusSettingInputs = { focus: $("focusMinutesInput"), short: $("shortBreakInput"), long: $("longBreakInput") };
+    let focusState = null;
+    let focusTick = null;
+    let statsDate = "";
+
+    function focusStorageKey() {
+        return currentUser ? "campushub_focus_v1:" + API + ":" + currentUser.id : null;
+    }
+
+    function validFocusSettings(settings) {
+        return settings && focusModes.every(mode =>
+            Number.isInteger(settings[mode]) && settings[mode] >= 1 && settings[mode] <= focusLimits[mode]);
+    }
+
+    function validFocusHistory(history) {
+        if (!Array.isArray(history) || history.length > 200) return false;
+        const ids = new Set();
+        for (const item of history) {
+            if (!item || !validUuid(item.id) || ids.has(item.id) ||
+                typeof item.subject !== "string" || item.subject.length > 80 ||
+                !Number.isInteger(item.minutes) || item.minutes < 1 || item.minutes > 90 ||
+                !Number.isSafeInteger(item.completedAt) || item.completedAt < 0 ||
+                item.completedAt > 8640000000000000) return false;
+            ids.add(item.id);
+        }
+        return true;
+    }
+
+    function validFocusBackup(data) {
+        return data && validFocusSettings(data.settings) && validFocusHistory(data.history);
+    }
+
+    function defaultFocusState(data = null) {
+        const settings = validFocusBackup(data) ? { ...data.settings } : { ...defaultFocusSettings };
+        return {
+            settings,
+            history: validFocusBackup(data) ? data.history.map(item => ({ ...item })) : [],
+            mode: "focus", phase: "ready", remainingMs: settings.focus * 60000,
+            durationMs: settings.focus * 60000, deadline: null, subject: "", rounds: 0, runId: null
+        };
+    }
+
+    function validFocusState(state) {
+        if (!validFocusBackup(state) || !focusModes.includes(state.mode) ||
+            !["ready","running","paused","done"].includes(state.phase) ||
+            typeof state.subject !== "string" || state.subject.length > 80 ||
+            !Number.isInteger(state.rounds) || state.rounds < 0 || state.rounds > 4 ||
+            state.durationMs !== state.settings[state.mode] * 60000 ||
+            !Number.isSafeInteger(state.remainingMs) || state.remainingMs < 0 || state.remainingMs > state.durationMs)
+            return false;
+        const active = state.phase === "running" || state.phase === "paused";
+        if ((active || state.phase === "done") && !validUuid(state.runId)) return false;
+        if (state.phase === "running")
+            return Number.isSafeInteger(state.deadline) && state.deadline > 0 && state.deadline <= 8640000000000000;
+        if (state.deadline !== null) return false;
+        if (state.phase === "done") return state.remainingMs === 0;
+        if (state.phase === "ready") return state.runId === null && state.remainingMs === state.durationMs;
+        return state.remainingMs > 0;
+    }
+
+    function readFocusState(raw) {
+        try {
+            const state = JSON.parse(raw || "null");
+            return validFocusState(state) ? state : defaultFocusState();
+        } catch { return defaultFocusState(); }
+    }
+
+    function persistFocusState() {
+        const key = focusStorageKey();
+        if (!key || !focusState || ending) return;
+        try {
+            localStorage.setItem(key, JSON.stringify(focusState));
+            $("focusStorageNotice").textContent = "Timer and history are saved in this browser for your account. Backups include settings and completed focus history.";
+        } catch {
+            $("focusStorageNotice").textContent = "Browser storage is unavailable. Focus history and timer progress may be lost on refresh; download a backup to keep your completed history.";
+        }
+    }
+
+    function stopFocusTick() {
+        clearTimeout(focusTick);
+        focusTick = null;
+    }
+
+    function resetFocusState(data = null) {
+        stopFocusTick();
+        focusState = defaultFocusState(data);
+        persistFocusState();
+        syncFocusInputs();
+        renderFocusSummary();
+        renderFocusTimer();
+    }
+
+    function loadFocusState() {
+        stopFocusTick();
+        try { focusState = readFocusState(localStorage.getItem(focusStorageKey())); }
+        catch { focusState = defaultFocusState(); }
+        persistFocusState();
+        syncFocusInputs();
+        renderFocusSummary();
+        tickFocusTimer();
+    }
+
+    function clearFocusMemory() {
+        stopFocusTick();
+        focusState = null;
+        $("focusSubject").value = "";
+        $("focusHistoryList").replaceChildren();
+        $("focusCountdown").textContent = "25:00";
+    }
+
+    function syncFocusInputs() {
+        if (!focusState) return;
+        $("focusSubject").value = focusState.subject;
+        for (const mode of focusModes) focusSettingInputs[mode].value = String(focusState.settings[mode]);
+    }
+
+    function remainingFocusMs(now = Date.now()) {
+        if (!focusState) return 0;
+        return focusState.phase === "running" ?
+            Math.max(0, Math.min(focusState.durationMs, focusState.deadline - now)) :
+            focusState.remainingMs;
+    }
+
+    function timerLabel(ms) {
+        const seconds = Math.max(0, Math.ceil(ms / 1000));
+        return String(Math.floor(seconds / 60)).padStart(2,"0") + ":" + String(seconds % 60).padStart(2,"0");
+    }
+
+    function nextFocusMode() {
+        if (!focusState || focusState.mode !== "focus") return "focus";
+        return focusState.rounds === 4 ? "long" : "short";
+    }
+
+    function renderFocusTimer() {
+        if (!focusState) return;
+        const ms = remainingFocusMs();
+        const running = focusState.phase === "running";
+        const paused = focusState.phase === "paused";
+        const done = focusState.phase === "done";
+        const label = timerLabel(ms);
+        const percent = 100 * (1 - ms / focusState.durationMs);
+        $("focusCountdown").textContent = label;
+        $("focusDial").style.background = "conic-gradient(var(--primary) " + percent.toFixed(2) + "%, var(--border) 0)";
+        $("focusDial").setAttribute("aria-hidden","true");
+        $("focusModeLabel").textContent = focusLabels[focusState.mode];
+        const status = running ? "Timer running" : paused ? "Paused" :
+            done ? (focusState.mode === "focus" ? "Focus complete. Take a break." : "Break complete. Ready to focus?") : "Ready to start";
+        if ($("focusTimerStatus").textContent !== status) $("focusTimerStatus").textContent = status;
+        $("focusMainBtn").textContent = running ? "Pause" : paused ? "Resume" :
+            done ? "Start " + focusLabels[nextFocusMode()].toLowerCase() : "Start " + focusLabels[focusState.mode].toLowerCase();
+        $("focusSubject").disabled = running || paused || focusState.mode !== "focus";
+        $("focusApplySettings").disabled = running || paused;
+        for (const mode of focusModes) {
+            focusSettingInputs[mode].disabled = running || paused;
+            focusModeButtons[mode].setAttribute("aria-pressed", String(focusState.mode === mode));
+        }
+        $("focusResetBtn").disabled = focusState.phase === "ready";
+        $("focusDashboardStatus").textContent = running || paused ?
+            focusLabels[focusState.mode] + " · " + label + (paused ? " paused" : " remaining") : "Start a focused study block";
+        $("focusRounds").textContent = focusState.rounds + " / 4 rounds";
+        for (let i = 1; i <= 4; i++) $("focusRound" + i).classList.toggle("is-filled", i <= focusState.rounds);
+    }
+
+    function renderFocusSummary() {
+        if (!focusState) return;
+        statsDate = getLocalDateString(new Date());
+        const today = focusState.history.filter(record =>
+            getLocalDateString(new Date(record.completedAt)) === statsDate);
+        const minutes = today.reduce((sum, item) => sum + item.minutes, 0);
+        $("focusTodayCount").textContent = String(today.length);
+        $("focusTodayMinutes").textContent = String(minutes) + " min";
+        $("focusHistoryCount").textContent = focusState.history.length + " saved";
+        const rows = $("focusHistoryList");
+        rows.replaceChildren();
+        const latest = [...focusState.history].sort((a,b) => b.completedAt - a.completedAt).slice(0, 12);
+        if (!latest.length) {
+            const li = document.createElement("li");
+            li.className = "focus-history-empty";
+            li.textContent = "Completed focus sessions will appear here.";
+            rows.append(li);
+            return;
+        }
+        for (const item of latest) {
+            const li = document.createElement("li");
+            li.className = "focus-history-row";
+            const details = document.createElement("div");
+            const title = document.createElement("strong"); title.textContent = item.subject || "Focus session";
+            const date = document.createElement("small");
+            date.textContent = new Date(item.completedAt).toLocaleString("en-IN", {
+                day:"numeric",month:"short",hour:"numeric",minute:"2-digit"
+            });
+            details.append(title,date);
+            const duration = document.createElement("span"); duration.textContent = item.minutes + " min";
+            li.append(details,duration);
+            rows.append(li);
+        }
+    }
+
+    function completeFocusTimer() {
+        if (!focusState || focusState.phase !== "running") return;
+        const completedAt = focusState.deadline;
+        focusState.phase = "done";
+        focusState.remainingMs = 0;
+        focusState.deadline = null;
+        if (focusState.mode === "focus") {
+            if (!focusState.history.some(item => item.id === focusState.runId)) {
+                focusState.history.push({
+                    id: focusState.runId, subject: focusState.subject.trim(),
+                    minutes: focusState.durationMs / 60000, completedAt
+                });
+                focusState.history = focusState.history.sort((a,b) => b.completedAt - a.completedAt).slice(0,200);
+                focusState.rounds = focusState.rounds % 4 + 1;
+            }
+        } else if (focusState.mode === "long") {
+            focusState.rounds = 0;
+        }
+        persistFocusState();
+        renderFocusSummary();
+        renderFocusTimer();
+        showToast(focusState.mode === "focus" ? "Focus session complete! Time for a break." : "Break complete. Ready for your next focus session?", "success", 6000);
+    }
+
+    function tickFocusTimer() {
+        stopFocusTick();
+        if (!token || !currentUser || ending || !focusState) return;
+        if (statsDate !== getLocalDateString(new Date())) renderFocusSummary();
+        if (focusState.phase === "running" && remainingFocusMs() <= 0) {
+            completeFocusTimer();
+        } else {
+            renderFocusTimer();
+        }
+        if (focusState.phase === "running") focusTick = setTimeout(tickFocusTimer, 1000);
+    }
+
+    function setFocusMode(mode) {
+        focusState.mode = mode;
+        focusState.phase = "ready";
+        focusState.durationMs = focusState.settings[mode] * 60000;
+        focusState.remainingMs = focusState.durationMs;
+        focusState.deadline = null;
+        focusState.runId = null;
+        stopFocusTick();
+    }
+
+    function chooseFocusMode(mode) {
+        if (!focusState || !token || ending || mutationBusy || mode === focusState.mode) return;
+        tickFocusTimer();
+        if (["running","paused"].includes(focusState.phase) &&
+            !confirm("Switching modes discards the current unfinished timer. Continue?")) return;
+        setFocusMode(mode);
+        persistFocusState();
+        renderFocusTimer();
+    }
+
+    function focusMainAction() {
+        if (!focusState || !token || ending || mutationBusy) return;
+        const wasRunning = focusState.phase === "running";
+        tickFocusTimer();
+        if (wasRunning && focusState.phase === "done") return;
+        if (focusState.phase === "running") {
+            focusState.remainingMs = remainingFocusMs();
+            // A deadline reached exactly as Pause is clicked still counts only once.
+            if (!focusState.remainingMs) { completeFocusTimer(); return; }
+            focusState.deadline = null;
+            focusState.phase = "paused";
+        } else {
+            if (focusState.phase === "done") setFocusMode(nextFocusMode());
+            if (focusState.phase === "ready") focusState.runId = crypto.randomUUID();
+            focusState.deadline = Date.now() + focusState.remainingMs;
+            focusState.phase = "running";
+        }
+        persistFocusState();
+        tickFocusTimer();
+    }
+
+    function resetFocusTimer() {
+        if (!focusState || !token || ending || mutationBusy) return;
+        tickFocusTimer();
+        if (["running","paused"].includes(focusState.phase) &&
+            !confirm("Reset this unfinished timer? Completed history will be kept.")) return;
+        setFocusMode(focusState.mode);
+        persistFocusState();
+        renderFocusTimer();
+    }
+
+    function saveFocusSettings(event) {
+        event.preventDefault();
+        if (!focusState || !token || ending || mutationBusy || ["running","paused"].includes(focusState.phase)) return;
+        const settings = Object.fromEntries(focusModes.map(mode => [mode, Number(focusSettingInputs[mode].value)]));
+        if (!validFocusSettings(settings)) {
+            showToast("Enter valid whole-minute durations.", "error");
+            return;
+        }
+        focusState.settings = settings;
+        setFocusMode(focusState.mode);
+        persistFocusState();
+        syncFocusInputs();
+        renderFocusTimer();
+        showToast("Focus durations saved.");
+    }
+
+    for (const mode of focusModes) focusModeButtons[mode].addEventListener("click", () => chooseFocusMode(mode));
+    $("focusMainBtn").addEventListener("click", focusMainAction);
+    $("focusResetBtn").addEventListener("click", resetFocusTimer);
+    $("focusSettingsForm").addEventListener("submit", saveFocusSettings);
+    $("focusSubject").addEventListener("input", () => {
+        if (!focusState || !token || ending || mutationBusy || ["running","paused"].includes(focusState.phase)) return;
+        focusState.subject = $("focusSubject").value.slice(0,80);
+        persistFocusState();
+    });
+    window.addEventListener("storage", event => {
+        if (!token || !currentUser || ending || !focusState || event.key !== focusStorageKey()) return;
+        const next = readFocusState(event.newValue);
+        // Re-read the latest storage value to avoid handling outdated queued events.
+        try { focusState = readFocusState(localStorage.getItem(focusStorageKey())); }
+        catch { focusState = next; }
+        syncFocusInputs();
+        renderFocusSummary();
+        tickFocusTimer();
+    });
+
+
+    // =========================================
     // BACKUP MESSAGES
     // =========================================
 
@@ -2975,7 +3308,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 sessions,
 
                 notes: notesArea.value,
-                notebooks: noteLibrary
+                notebooks: noteLibrary,
+                focus: focusState ? { settings: focusState.settings, history: focusState.history } : null
 
             };
 
@@ -3108,7 +3442,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
         ));
 
-        return validTasks && validSessions && (data.version === 1 || validNotebookCollection(data.notebooks));
+        return validTasks && validSessions && (data.version === 1 || validNotebookCollection(data.notebooks)) &&
+            (!Object.hasOwn(data, "focus") || data.focus === null || validFocusBackup(data.focus));
     }
 
     // =========================================
@@ -3296,6 +3631,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 (backup.version === 1
                     ? "This older backup replaces tasks, study sessions and Quick Note, but preserves your notebooks."
                     : "Restoring replaces tasks, study sessions, Quick Note and notebooks.") +
+                (backup.focus ? " Focus settings and completed history will also be replaced; any active timer will reset." : " Existing focus history will be kept.") +
                 " Download a backup first. A failed restore can leave partial changes. Continue?"
 
             )) {
@@ -3347,6 +3683,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
             sessions = result.sessions;
 
+            if (backup.focus) resetFocusState(backup.focus);
             notesArea.value = backup.notes;
 
             lastSavedNote = backup.notes;
@@ -3414,7 +3751,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         if (!confirm(
 
-            "Are you sure you want to clear ALL your tasks, study sessions and notes? This action cannot be undone. Download a backup first if you want to keep your information."
+            "Are you sure you want to clear ALL your tasks, study sessions, notes and browser-local focus history? This action cannot be undone. Download a backup first if you want to keep your information."
 
         )) {
 
@@ -3467,6 +3804,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
             lastSavedNote = "";
             updateNoteWordCount();
+            resetFocusState();
 
             saveTasks();
 
@@ -3556,6 +3894,7 @@ document.addEventListener("DOMContentLoaded", () => {
         analytics: "Analytics",
         tasks: "My Tasks",
         planner: "Study Planner",
+        focus: "Focus Timer",
         notes: "My Notes",
         backup: "Backup & Restore"
     };
@@ -3578,6 +3917,7 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         if (view === "dashboard") updateNextSession();
         if (view === "tasks") displayTasks();
+        if (view === "focus" || view === "dashboard") tickFocusTimer();
         $("pageTitle").textContent = viewNames[view];
         $("viewLabel").textContent = "Workspace / " + viewNames[view];
         if (push && location.hash !== "#" + view) {
@@ -3609,6 +3949,7 @@ document.addEventListener("DOMContentLoaded", () => {
         ["analytics", "jumpAnalytics", "reports progress statistics"],
         ["tasks", "jumpTasks", "todo assignments"],
         ["planner", "jumpPlanner", "study session schedule calendar"],
+        ["focus", "jumpFocus", "pomodoro countdown timer concentration break"],
         ["notes", "jumpNotes", "editor pdf notebook"],
         ["backup", "jumpBackup", "export import restore data"]
     ];
@@ -3658,6 +3999,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.addEventListener("visibilitychange", () => {
         if (!document.hidden && token && !workspace.hidden) {
             updateNextSession();
+            tickFocusTimer();
             if (!mutationBusy && routeFromHash() === "tasks" && !taskEditDialog.open) displayTasks();
         }
     });

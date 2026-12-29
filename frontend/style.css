@@ -2794,3 +2794,59 @@ body.dark-theme .library-danger { color: #ff9da5 !important; }
     .library-sync > div > button { flex: 1; }
     #libraryNoteTitle { font-size: 19px; }
 }
+
+/* Focus timer — CampusHub workspace */
+.focus-workspace { display: grid; grid-template-columns: minmax(0,1.2fr) minmax(0,.8fr); gap: 20px; align-items: start; }
+.focus-timer-card { min-width: 0; background: var(--bg); border: 1px solid var(--border); border-radius: 16px; padding: 24px; display: flex; flex-direction: column; align-items: center; }
+.focus-mode-switch { width: fit-content; max-width: 100%; }
+.focus-mode-switch button { white-space: nowrap; font-size: 13px; }
+.focus-dial-wrap { position: relative; width: min(270px,100%); aspect-ratio: 1; margin: 26px auto 22px; }
+.focus-dial { position: absolute; inset: 0; border-radius: 50%; background: var(--border); }
+.focus-dial-content { position: absolute; inset: 11px; border-radius: 50%; background: var(--card); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; text-align: center; padding: 12px; box-shadow: inset 0 0 0 1px var(--border); }
+#focusModeLabel { color: var(--primary); font-weight: 700; font-size: 14px; }
+#focusCountdown { font-size: clamp(40px, 6vw, 62px); line-height: 1.1; letter-spacing: -.06em; font-variant-numeric: tabular-nums; }
+#focusTimerStatus { font-size: 12px; color: var(--muted); max-width: 90%; line-height: 1.5; min-height: 18px; }
+.focus-timer-actions { display: flex; gap: 10px; width: min(300px,100%); }
+.focus-timer-actions .primary-btn { flex: 1; }
+.focus-timer-actions button { min-height: 44px; }
+.focus-rounds { display: flex; align-items: center; gap: 12px; margin: 20px 0 24px; color: var(--muted); font-size: 12px; }
+.focus-round-dots { display: flex; gap: 6px; }
+.focus-round-dots span { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--primary); }
+.focus-round-dots .is-filled { background: var(--primary); }
+.focus-subject-label { align-self: flex-start; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.focus-subject-label span { color: var(--muted); font-weight: 400; }
+#focusSubject, .focus-settings-card input { border: 1px solid var(--border); border-radius: 9px; padding: 11px 12px; color: var(--text); background: var(--card); font: inherit; min-width: 0; width: 100%; }
+.focus-side { display: grid; gap: 16px; min-width: 0; }
+.focus-today-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.focus-stat { background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 13px; padding: 18px; display: flex; gap: 9px; flex-direction: column; }
+.focus-stat span { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.focus-stat strong { font-size: 26px; font-variant-numeric: tabular-nums; }
+.focus-settings-card { border: 1px solid var(--border); background: var(--bg); border-radius: 16px; padding: 20px; min-width: 0; }
+.focus-settings-card h3 { margin: 0 0 16px; font-size: 17px; }
+.focus-settings-card form { display: grid; grid-template-columns: minmax(0,1fr) 86px; align-items: center; gap: 14px 10px; margin: 0; }
+.focus-settings-card label { font-size: 13px; font-weight: 600; }
+.focus-settings-card label small { display: block; color: var(--muted); font-size: 11px; font-weight: 400; margin-top: 2px; }
+.focus-settings-card form .primary-btn { grid-column: 1 / -1; min-height: 42px; }
+.focus-settings-card p { color: var(--muted); font-size: 12px; line-height: 1.6; margin-top: 14px; }
+.focus-section button:disabled, .focus-section input:disabled { opacity: .55; cursor: not-allowed; }
+.focus-history { margin-top: 28px; }
+.focus-history-list { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.focus-history-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 11px; padding: 13px 15px; }
+.focus-history-row > div { min-width: 0; display: grid; gap: 5px; }
+.focus-history-row strong { overflow-wrap: anywhere; font-size: 14px; }
+.focus-history-row small { color: var(--muted); font-size: 12px; }
+.focus-history-row > span { font-size: 13px; white-space: nowrap; color: var(--primary); font-weight: 700; }
+.focus-history-empty { border: 1px dashed var(--border); border-radius: 12px; padding: 25px 14px; text-align: center; color: var(--muted); font-size: 13px; }
+.focus-storage-note { font-size: 12px; color: var(--muted); margin-top: 12px; line-height: 1.65; }
+.quick-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+@media (min-width: 1450px) { .quick-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
+@media (max-width: 950px) { .focus-workspace { grid-template-columns: minmax(0,1fr); } }
+@media (max-width: 620px) {
+    .quick-grid { grid-template-columns: minmax(0,1fr); }
+    .focus-timer-card { padding: 16px; }
+    .focus-dial-wrap { width: min(245px,100%); }
+    .focus-mode-switch button { padding: 9px 7px; font-size: 12px; }
+    .focus-stat { padding: 13px; }
+    .focus-settings-card { padding: 16px; }
+    .mobile-tabs a { min-width: 0; font-size: 10px; padding: 5px 2px; }
+}
