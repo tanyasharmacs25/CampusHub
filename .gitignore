@@ -18,6 +18,11 @@ application-prod.properties
 # Logs and database backups
 *.log
 *.sql
+# Only these reviewed schema migrations belong in Git. Never commit database exports.
+!/database/01-create-note-library.sql
+!/database/02-cloud-task-details.sql
+!/database/03-auth-and-notifications.sql
+*.bak
 
 # Operating system files
 .DS_Store

@@ -1,0 +1,61 @@
+name: CampusHub CI
+on:
+  push:
+    branches: [main, 'feature/**', 'review/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: Test and package backend
+        working-directory: backend
+        run: mvn --batch-mode --no-transfer-progress clean verify
+      - name: Validate frontend JavaScript
+        run: |
+          node --check frontend/script.js
+          node --check frontend/campushub-sw.js
+  mysql-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_DATABASE: campushub_ci
+          MYSQL_USER: campushub_ci
+          MYSQL_PASSWORD: local-ci-test-only
+          MYSQL_ROOT_PASSWORD: local-ci-root-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      CAMPUSHUB_IT_DB_URL: jdbc:mysql://127.0.0.1:3306/campushub_ci
+      CAMPUSHUB_IT_DB_DRIVER: com.mysql.cj.jdbc.Driver
+      CAMPUSHUB_IT_DB_USERNAME: campushub_ci
+      CAMPUSHUB_IT_DB_PASSWORD: local-ci-test-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: Test backend against the disposable MySQL database
+        working-directory: backend
+        run: mvn --batch-mode --no-transfer-progress clean verify
