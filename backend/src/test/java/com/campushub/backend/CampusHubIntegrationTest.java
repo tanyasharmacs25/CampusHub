@@ -33,10 +33,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
-    "spring.datasource.url=jdbc:h2:mem:campushub_tests;MODE=MySQL;DB_CLOSE_DELAY=-1",
-    "spring.datasource.driver-class-name=org.h2.Driver",
-    "spring.datasource.username=sa",
-    "spring.datasource.password=",
+    "spring.datasource.url=${CAMPUSHUB_IT_DB_URL:jdbc:h2:mem:campushub_tests;MODE=MySQL;DB_CLOSE_DELAY=-1}",
+    "spring.datasource.driver-class-name=${CAMPUSHUB_IT_DB_DRIVER:org.h2.Driver}",
+    "spring.datasource.username=${CAMPUSHUB_IT_DB_USERNAME:sa}",
+    "spring.datasource.password=${CAMPUSHUB_IT_DB_PASSWORD:}",
     "spring.jpa.hibernate.ddl-auto=create-drop",
     "campushub.reminders.enabled=false",
     "campushub.push.enabled=false",
@@ -48,6 +48,10 @@ class CampusHubIntegrationTest {
 
     @DynamicPropertySource
     static void isolatedSecret(DynamicPropertyRegistry registry) {
+        String url = System.getenv("CAMPUSHUB_IT_DB_URL");
+        if (url != null && !url.equals("jdbc:mysql://127.0.0.1:3306/campushub_ci")) {
+            throw new IllegalStateException("Integration tests may only use the disposable local CI database");
+        }
         byte[] key = new byte[48];
         new SecureRandom().nextBytes(key);
         String value = Base64.getEncoder().encodeToString(key);
@@ -153,5 +157,26 @@ class CampusHubIntegrationTest {
             .content(json.writeValueAsBytes(Map.of("taskEmailEnabled", true, "studyEmailEnabled", false,
                 "timeZone", "Asia/Kolkata", "taskReminderTime", "09:00", "studyLeadMinutes", 15))))
             .andExpect(status().isForbidden());
+    }
+
+    @Test void noteLibraryRevisionAndAccountIsolation() throws Exception {
+        User first = account();
+        User second = account();
+        var notebook = Map.of("id", UUID.randomUUID().toString(),
+                "name", "Course notes", "notes", java.util.List.of(
+                    Map.of("id", UUID.randomUUID().toString(), "title", "Sample",
+                        "content", "Test note", "updatedAt", "2026-01-01T00:00:00Z")));
+        byte[] body = json.writeValueAsBytes(Map.of("revision", 0,
+                "notebooks", java.util.List.of(notebook)));
+        mvc.perform(put("/api/notes/library").header("Authorization", tokenFor(first))
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(1));
+        mvc.perform(put("/api/notes/library").header("Authorization", tokenFor(first))
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isConflict());
+        mvc.perform(get("/api/notes/library").header("Authorization", tokenFor(first)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.notebooks[0].notes[0].content").value("Test note"));
+        mvc.perform(get("/api/notes/library").header("Authorization", tokenFor(second)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.notebooks.length()").value(0));
     }
 }
