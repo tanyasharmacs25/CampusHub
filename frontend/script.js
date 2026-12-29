@@ -65,6 +65,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const loginForm = $("loginForm");
     const registerForm = $("registerForm");
     const otpForm = $("otpForm");
+    const forgotForm = $("forgotForm");
+    const resetForm = $("resetForm");
+    let resetEmail = "";
     const otpCode = $("otpCode");
     const resendOtpBtn = $("resendOtpBtn");
     let pendingOtpEmail = "";
@@ -192,6 +195,11 @@ document.addEventListener("DOMContentLoaded", () => {
     function showAuthForm(register = false) {
 
         clearOtpState();
+        forgotForm.reset();
+        resetForm.reset();
+        forgotForm.hidden = true;
+        resetForm.hidden = true;
+        resetEmail = "";
         loginForm.hidden = register;
         registerForm.hidden = !register;
 
@@ -373,6 +381,47 @@ document.addEventListener("DOMContentLoaded", () => {
     // AUTHENTICATED API REQUESTS
     // =========================================
 
+    // Check readiness only during an explicit sign-in/registration action.
+    // Do not replay a POST or keep the backend awake when no user is active.
+    async function waitForBackend(signal) {
+        if (!API.startsWith("https://")) return;
+
+        const deadline = Date.now() + 90000;
+        while (!signal.aborted && Date.now() < deadline) {
+            const probe = new AbortController();
+            const abortProbe = () => probe.abort();
+            signal.addEventListener("abort", abortProbe, { once: true });
+            const timeout = setTimeout(abortProbe, Math.min(15000, deadline - Date.now()));
+            try {
+                const response = await fetch(API + "/health", {
+                    cache: "no-store",
+                    credentials: "omit",
+                    headers: { Accept: "application/json" },
+                    signal: probe.signal
+                });
+                if (response.ok && (response.headers.get("content-type") || "").includes("application/json")) {
+                    const status = await response.json();
+                    if (status?.status === "UP") return;
+                }
+                if ([401, 403, 404].includes(response.status)) {
+                    const error = new Error("Backend health endpoint unavailable.");
+                    error.backendConfiguration = true;
+                    throw error;
+                }
+            } catch (error) {
+                if (error.backendConfiguration) throw error;
+                if (signal.aborted) throw new DOMException("Request aborted", "AbortError");
+            } finally {
+                clearTimeout(timeout);
+                signal.removeEventListener("abort", abortProbe);
+            }
+            if (!signal.aborted && Date.now() < deadline) {
+                await new Promise(resolve => setTimeout(resolve, Math.min(3000, deadline - Date.now())));
+            }
+        }
+        throw new Error("The backend is not ready yet. Please try again shortly.");
+    }
+
     async function request(
         endpoint,
         method = "GET",
@@ -396,6 +445,13 @@ document.addEventListener("DOMContentLoaded", () => {
         );
 
         try {
+
+            // Wait before sending credentials; a cold-start interstitial is
+            // not a successful API response. Never retry the actual POST.
+            if (!authenticated && method === "POST" &&
+                (endpoint === "/auth/login" || endpoint === "/auth/register")) {
+                await waitForBackend(controller.signal);
+            }
 
             const headers = {
                 Accept: "application/json"
@@ -725,6 +781,84 @@ document.addEventListener("DOMContentLoaded", () => {
     );
 
     // =========================================
+    // PASSWORD RECOVERY
+    // =========================================
+
+    function showForgot(email = "") {
+        showAuthForm(false);
+        loginForm.hidden = true;
+        forgotForm.hidden = false;
+        $("forgotEmail").value = email;
+        $("authHeading").textContent = "Forgot password?";
+        $("authDescription").textContent = "Request a reset code for your account.";
+        $("forgotEmail").focus();
+    }
+
+    $("showForgot").addEventListener("click", () => {
+        if (!authBusy) showForgot($("loginEmail").value.trim());
+    });
+    for (const id of ["forgotBack", "resetBack"]) {
+        $(id).addEventListener("click", () => {
+            if (!authBusy) showAuthForm(false);
+        });
+    }
+    $("resetResend").addEventListener("click", () => {
+        if (!authBusy) showForgot(resetEmail);
+    });
+    forgotForm.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (authBusy) return;
+        const email = $("forgotEmail").value.trim();
+        setAuthBusy(true, "Requesting a reset code…");
+        try {
+            await request("/auth/forgot-password", "POST", {email}, false);
+            resetEmail = email;
+            forgotForm.hidden = true;
+            resetForm.hidden = false;
+            $("authHeading").textContent = "Reset your password";
+            $("authDescription").textContent = "Enter the code and choose a new password.";
+            setAuthMessage("If an account exists and delivery is available, a code will be sent. Check your inbox and spam folder.");
+        } catch {
+            setAuthMessage("Unable to request a reset code. Try again later.", true);
+        } finally {
+            setAuthBusy(false);
+            if (!resetForm.hidden) $("resetCode").focus();
+        }
+    });
+    resetForm.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (authBusy || !resetEmail) return;
+        const password = $("resetPassword").value;
+        if (password !== $("resetConfirm").value || password.length < 8
+                || new TextEncoder().encode(password).length > 72) {
+            setAuthMessage("Passwords must match, contain at least 8 characters and no more than 72 UTF-8 bytes.", true);
+            return;
+        }
+        const code = $("resetCode").value.trim();
+        if (!/^[A-Za-z0-9_-]{32}$/.test(code)) {
+            setAuthMessage("Copy the full reset code from the email.", true);
+            return;
+        }
+        const email = resetEmail;
+        setAuthBusy(true, "Updating password…");
+        try {
+            await request("/auth/reset-password", "POST", {email, code, password}, false);
+            clearStoredSession();
+            showAuthForm(false);
+            $("loginEmail").value = email;
+            $("loginPassword").value = "";
+            setAuthMessage("Password updated. Sign in with your new password.");
+        } catch (error) {
+            setAuthMessage(error.status === 400 ? "Invalid or expired code. Request another code if needed."
+                : "Unable to confirm the password change. Try signing in or request another reset code.", true);
+        } finally {
+            $("resetPassword").value = "";
+            $("resetConfirm").value = "";
+            setAuthBusy(false);
+        }
+    });
+
+    // =========================================
     // USER LOGIN
     // =========================================
 
@@ -863,6 +997,7 @@ document.addEventListener("DOMContentLoaded", () => {
             setAuthMessage(
                 error.status === 409 ? "An account with this email already exists."
                     : error.status === 429 ? "A code was requested recently. Wait at least 60 seconds and try registration again."
+                    : error.status === 503 ? "Email verification is temporarily unavailable. Please try again later."
                     : error.status === 400 ? "Check your name, email and password, then try again."
                     : error.message === "OTP_API_NOT_READY" ? "The backend did not return an OTP registration response. Update the backend before registering again."
                     : "Unable to request a verification code. Check your connection and try again.",

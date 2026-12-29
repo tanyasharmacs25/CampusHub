@@ -26,17 +26,15 @@ try {
 
     Remove-Variable dbPassword
 
-    # Gmail
-    $env:CAMPUSHUB_MAIL_USERNAME = "campushub.officialnotification@gmail.com"
-
-    $mailPassword = Read-Host "Enter Gmail app password" -AsSecureString
-
-    $env:CAMPUSHUB_MAIL_PASSWORD = ([System.Net.NetworkCredential]::new("", $mailPassword).Password) -replace '\s',''
-
-    Remove-Variable mailPassword
-
-    if ($env:CAMPUSHUB_MAIL_PASSWORD.Length -ne 16) {
-        throw "Invalid Gmail app password length."
+    # Brevo HTTPS email
+    $env:BREVO_SENDER_EMAIL = Read-Host "Enter verified Brevo sender email"
+    $env:BREVO_SENDER_NAME = "CampusHub"
+    $apiKey = Read-Host "Enter Brevo API key" -AsSecureString
+    $env:BREVO_API_KEY = [System.Net.NetworkCredential]::new("", $apiKey).Password
+    Remove-Variable apiKey
+    if ([string]::IsNullOrWhiteSpace($env:BREVO_API_KEY) -or
+        [string]::IsNullOrWhiteSpace($env:BREVO_SENDER_EMAIL)) {
+        throw "Brevo API key and verified sender email are required."
     }
 
     # VAPID keys
@@ -84,6 +82,7 @@ try {
 } finally {
 
     Remove-Item Env:SPRING_DATASOURCE_PASSWORD -ErrorAction SilentlyContinue
-    Remove-Item Env:CAMPUSHUB_MAIL_PASSWORD -ErrorAction SilentlyContinue
+    Remove-Item Env:BREVO_API_KEY -ErrorAction SilentlyContinue
     Remove-Item Env:CAMPUSHUB_VAPID_PRIVATE_KEY -ErrorAction SilentlyContinue
 }
+
