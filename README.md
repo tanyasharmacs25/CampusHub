@@ -123,6 +123,20 @@ Open the frontend folder in VS Code and launch index.html using Live Server on p
 
 Never commit passwords, private keys or database backups.
 
+## Deployment readiness
+
+- The backend uses Java 21. The included Dockerfile builds the executable JAR.
+- The frontend's production API URL is defined near the top of `frontend/script.js`. Update this URL and the backend's explicit CORS origin list if moving the app to other hostnames.
+- The backend expects an external MySQL-compatible database, a strong Base64 JWT secret, and an authorized SMTP transport. `CAMPUSHUB_MAIL_HOST` and `CAMPUSHUB_MAIL_PORT` override the Gmail SMTP defaults; existing credential variables still apply.
+- SMTP and recurring delivery require a host that permits the selected outbound mail transport and is reliably running. A provider's successful HTTP response does not prove delivery to the recipient. Do not publish an OTP-dependent registration flow until mail is verified.
+- Back up the target database and review `database/01-*.sql`, `02-*.sql`, and `03-*.sql` against its existing schema in a staging database. The 02 migration uses TiDB syntax; the 03 script is a candidate based on the current entity mappings. No script is automatically run.
+- Once migrations are verified, set `CAMPUSHUB_SCHEMA_MODE=validate` to verify the schema without automatic schema updates. Default remains `update` for the existing local development workflow.
+- On a slow initial connection, the frontend checks health only while the user is signing in or registering, and does not resubmit the authentication POST.
+
+### Automated testing
+
+Run `mvn clean verify` from `backend/`. The integration suite uses an isolated in-memory H2 database, a generated test signing key, and mocked email; no production credentials are necessary. GitHub Actions runs the backend checks and frontend JavaScript syntax checks when the workflow is enabled. This does not replace testing MySQL/TiDB migrations, real SMTP and Web Push delivery in staging.
+
 ## REST API
 
 Base URL: `/api`

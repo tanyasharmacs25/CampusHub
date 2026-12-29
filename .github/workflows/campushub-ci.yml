@@ -1,0 +1,27 @@
+name: CampusHub CI
+on:
+  push:
+    branches: [main, 'feature/**', 'review/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: Test and package backend
+        working-directory: backend
+        run: mvn --batch-mode --no-transfer-progress clean verify
+      - name: Validate frontend JavaScript
+        run: |
+          node --check frontend/script.js
+          node --check frontend/campushub-sw.js

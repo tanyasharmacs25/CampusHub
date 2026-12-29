@@ -373,6 +373,47 @@ document.addEventListener("DOMContentLoaded", () => {
     // AUTHENTICATED API REQUESTS
     // =========================================
 
+    // Check readiness only during an explicit sign-in/registration action.
+    // Do not replay a POST or keep the backend awake when no user is active.
+    async function waitForBackend(signal) {
+        if (!API.startsWith("https://")) return;
+
+        const deadline = Date.now() + 90000;
+        while (!signal.aborted && Date.now() < deadline) {
+            const probe = new AbortController();
+            const abortProbe = () => probe.abort();
+            signal.addEventListener("abort", abortProbe, { once: true });
+            const timeout = setTimeout(abortProbe, Math.min(15000, deadline - Date.now()));
+            try {
+                const response = await fetch(API + "/health", {
+                    cache: "no-store",
+                    credentials: "omit",
+                    headers: { Accept: "application/json" },
+                    signal: probe.signal
+                });
+                if (response.ok && (response.headers.get("content-type") || "").includes("application/json")) {
+                    const status = await response.json();
+                    if (status?.status === "UP") return;
+                }
+                if ([401, 403, 404].includes(response.status)) {
+                    const error = new Error("Backend health endpoint unavailable.");
+                    error.backendConfiguration = true;
+                    throw error;
+                }
+            } catch (error) {
+                if (error.backendConfiguration) throw error;
+                if (signal.aborted) throw new DOMException("Request aborted", "AbortError");
+            } finally {
+                clearTimeout(timeout);
+                signal.removeEventListener("abort", abortProbe);
+            }
+            if (!signal.aborted && Date.now() < deadline) {
+                await new Promise(resolve => setTimeout(resolve, Math.min(3000, deadline - Date.now())));
+            }
+        }
+        throw new Error("The backend is not ready yet. Please try again shortly.");
+    }
+
     async function request(
         endpoint,
         method = "GET",
@@ -396,6 +437,13 @@ document.addEventListener("DOMContentLoaded", () => {
         );
 
         try {
+
+            // Wait before sending credentials; a cold-start interstitial is
+            // not a successful API response. Never retry the actual POST.
+            if (!authenticated && method === "POST" &&
+                (endpoint === "/auth/login" || endpoint === "/auth/register")) {
+                await waitForBackend(controller.signal);
+            }
 
             const headers = {
                 Accept: "application/json"
@@ -863,6 +911,7 @@ document.addEventListener("DOMContentLoaded", () => {
             setAuthMessage(
                 error.status === 409 ? "An account with this email already exists."
                     : error.status === 429 ? "A code was requested recently. Wait at least 60 seconds and try registration again."
+                    : error.status === 503 ? "Email verification is temporarily unavailable. Please try again later."
                     : error.status === 400 ? "Check your name, email and password, then try again."
                     : error.message === "OTP_API_NOT_READY" ? "The backend did not return an OTP registration response. Update the backend before registering again."
                     : "Unable to request a verification code. Check your connection and try again.",

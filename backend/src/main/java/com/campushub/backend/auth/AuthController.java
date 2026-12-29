@@ -4,6 +4,7 @@ import com.campushub.backend.user.User;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mail.MailException;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
@@ -24,6 +25,13 @@ public class AuthController {
         this.authService = authService;
         this.jwtService = jwtService;
         this.emailOtpService = emailOtpService;
+    }
+
+    // Mail transport failures must never be mistaken for a verified registration.
+    @ExceptionHandler(MailException.class)
+    public ResponseEntity<Map<String, String>> emailUnavailable() {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(Map.of("message", "Email delivery is temporarily unavailable. Try again later."));
     }
 
     @PostMapping("/register")

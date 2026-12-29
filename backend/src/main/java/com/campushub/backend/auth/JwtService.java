@@ -7,6 +7,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
 
 import javax.crypto.SecretKey;
 import java.util.Date;
@@ -17,8 +18,7 @@ public class JwtService {
     private final SecretKey signingKey;
     private final long expiration = 3600000;
 
-    public JwtService() {
-        String secret = System.getenv("JWT_SECRET");
+    public JwtService(@Value("${JWT_SECRET:}") String secret) {
 
         if (secret == null || secret.isBlank()) {
             throw new IllegalStateException(
