@@ -147,43 +147,39 @@
 
             </div>
 
-            <p class="sidebar-label">WORKSPACE</p>
+            <p class="sidebar-label">Workspace</p>
 
-            <nav>
+            <nav aria-label="Workspace navigation">
 
                 <a href="#dashboard" class="nav-link active">
-                    ▦ Dashboard
+                    <span class="nav-icon" aria-hidden="true">▦</span><span>Dashboard</span>
                 </a>
 
                 <a href="#analytics" class="nav-link">
-                    ▥ Analytics
+                    <span class="nav-icon" aria-hidden="true">▥</span><span>Analytics</span>
                 </a>
 
                 <a href="#tasks" class="nav-link">
-                    ✓ My Tasks
+                    <span class="nav-icon" aria-hidden="true">✓</span><span>My Tasks</span>
                 </a>
 
                 <a href="#planner" class="nav-link">
-                    ▣ Study Planner
+                    <span class="nav-icon" aria-hidden="true">▣</span><span>Study Planner</span>
                 </a>
 
                 <a href="#notes" class="nav-link">
-                    ▤ My Notes
+                    <span class="nav-icon" aria-hidden="true">▤</span><span>My Notes</span>
                 </a>
 
                 <a href="#backup" class="nav-link">
-                    ⇩ Backup
+                    <span class="nav-icon" aria-hidden="true">⇩</span><span>Backup</span>
                 </a>
 
             </nav>
 
             <div class="sidebar-bottom">
 
-                <div class="sidebar-star">✦</div>
-
-                <h3>Stay productive!</h3>
-
-                <p>Small steps lead to big achievements.</p>
+                <a href="#backup" class="sidebar-backup">Manage my data <span aria-hidden="true">→</span></a>
 
             </div>
 
@@ -214,13 +210,9 @@
 
                     <div>
 
-                        <p class="muted">
-                            YOUR PERSONAL STUDY SPACE
-                        </p>
-
-                        <h2 id="welcomeName">Welcome back! ✦</h2>
-
-                        <p>Let's make today productive.</p>
+                        <p class="muted" id="viewLabel">Workspace / Dashboard</p>
+                        <h2 id="pageTitle" tabindex="-1">Dashboard</h2>
+                        <p id="welcomeName">Welcome back!</p>
 
                     </div>
 
@@ -262,37 +254,30 @@
 
             <!-- HERO SECTION -->
 
-            <section id="dashboard" class="hero">
+            <section id="dashboard" class="hero" data-view="dashboard">
 
                 <div>
 
-                    <p>YOUR PERSONAL STUDY SPACE</p>
-
-                    <h1>Make every day<br>count.</h1>
-
-                    <p>
-                        Plan better. Stay focused. Achieve more.
-                    </p>
-
-                    <a href="#tasks" class="hero-link">
-                        Explore tasks →
-                    </a>
+                    <h1>Your study workspace</h1>
+                    <p class="hero-description">Organize tasks, plan sessions and keep your notes together.</p>
+                    <a href="#planner" class="hero-link">Plan a study session <span aria-hidden="true">→</span></a>
 
                 </div>
 
-                <div class="hero-icon">✦</div>
+                <div class="hero-art" aria-hidden="true">
+                    <div class="hero-art-card"><span>✓</span><i></i><i></i></div>
+                    <div class="hero-art-card hero-art-secondary"><span>▤</span><i></i><i></i></div>
+                </div>
 
             </section>
 
             <!-- DASHBOARD OVERVIEW -->
 
-            <section class="section">
+            <section class="section" data-view="dashboard">
 
                 <div class="section-heading">
 
                     <div>
-
-                        <p class="eyebrow">YOUR WORKSPACE</p>
 
                         <h2>Overview</h2>
 
@@ -348,15 +333,22 @@
 
             </section>
 
+            <section class="section quick-section" data-view="dashboard" aria-label="Quick actions">
+                <h2 class="quick-heading">Quick actions</h2>
+                <div class="quick-grid">
+                    <a class="quick-card" href="#tasks"><span class="quick-icon purple" aria-hidden="true">✓</span><span><strong>Manage tasks</strong><small>Add, edit or complete tasks</small></span><span class="quick-arrow" aria-hidden="true">→</span></a>
+                    <a class="quick-card" href="#planner"><span class="quick-icon green" aria-hidden="true">▣</span><span><strong>Study planner</strong><small>Schedule your next session</small></span><span class="quick-arrow" aria-hidden="true">→</span></a>
+                    <a class="quick-card" href="#notes"><span class="quick-icon orange" aria-hidden="true">▤</span><span><strong>My notes</strong><small>Write, save or export notes</small></span><span class="quick-arrow" aria-hidden="true">→</span></a>
+                </div>
+            </section>
+
             <!-- WEEKLY ANALYTICS -->
 
-            <section id="analytics" class="section panel">
+            <section id="analytics" class="section panel" data-view="analytics" hidden>
 
                 <div class="section-heading">
 
                     <div>
-
-                        <p class="eyebrow">YOUR PERFORMANCE</p>
 
                         <h2>Weekly Analytics</h2>
 
@@ -367,8 +359,6 @@
                         </p>
 
                     </div>
-
-                    <span class="live-label">● LIVE</span>
 
                 </div>
 
@@ -451,21 +441,17 @@
 
             <!-- TASK MANAGEMENT -->
 
-            <section id="tasks" class="section panel">
+            <section id="tasks" class="section panel" data-view="tasks" hidden>
 
                 <div class="section-heading">
 
                     <div>
-
-                        <p class="eyebrow">STAY ORGANIZED</p>
 
                         <h2>My Tasks</h2>
 
                         <p>Keep track of what needs to be done.</p>
 
                     </div>
-
-                    <span class="live-label">● LIVE</span>
 
                 </div>
 
@@ -576,13 +562,11 @@
 
             <!-- PRIORITY OVERVIEW -->
 
-            <section class="section panel">
+            <section class="section panel" data-view="tasks" hidden>
 
                 <div class="section-heading">
 
                     <div>
-
-                        <p class="eyebrow">TASK MANAGEMENT</p>
 
                         <h2>Priority Overview</h2>
 
@@ -624,13 +608,11 @@
 
             <!-- RECENT ACTIVITY -->
 
-            <section class="section panel">
+            <section class="section panel" data-view="dashboard">
 
                 <div class="section-heading">
 
                     <div>
-
-                        <p class="eyebrow">YOUR ACTIVITY</p>
 
                         <h2>Recent Activity</h2>
 
@@ -648,13 +630,11 @@
 
             <!-- PRODUCTIVITY INSIGHTS -->
 
-            <section class="section panel">
+            <section class="section panel" data-view="dashboard">
 
                 <div class="section-heading">
 
                     <div>
-
-                        <p class="eyebrow">YOUR PRODUCTIVITY</p>
 
                         <h2>Productivity Insights</h2>
 
@@ -702,21 +682,17 @@
 
             <!-- STUDY PLANNER -->
 
-            <section id="planner" class="section panel">
+            <section id="planner" class="section panel" data-view="planner" hidden>
 
                 <div class="section-heading">
 
                     <div>
-
-                        <p class="eyebrow">PLAN YOUR LEARNING</p>
 
                         <h2>Study Planner</h2>
 
                         <p>Organize your learning schedule.</p>
 
                     </div>
-
-                    <span class="live-label">● ACTIVE</span>
 
                 </div>
 
@@ -826,13 +802,11 @@
 
             <!-- NOTES -->
 
-            <section id="notes" class="section panel">
+            <section id="notes" class="section panel" data-view="notes" hidden>
 
                 <div class="section-heading">
 
                     <div>
-
-                        <p class="eyebrow">YOUR PERSONAL SPACE</p>
 
                         <h2>My Notes</h2>
 
@@ -842,24 +816,25 @@
 
                 </div>
 
-                <textarea id="notesArea"
-                          placeholder="Write your notes, ideas, reminders..."></textarea>
-
-                <p id="saveMessage" class="save-message">
-                    Your notes are saved automatically.
-                </p>
+                <div class="notes-tools">
+                    <label for="notesArea">Note editor</label>
+                    <button id="exportNotesPdf" type="button" class="primary-btn">↓ Export PDF</button>
+                </div>
+                <textarea id="notesArea" placeholder="Write your notes, ideas, reminders..." spellcheck="true"></textarea>
+                <div class="notes-status">
+                    <p id="saveMessage" class="save-message" aria-live="polite">Your notes are saved automatically.</p>
+                    <span id="noteWordCount">0 words</span>
+                </div>
 
             </section>
 
             <!-- BACKUP AND RESTORE -->
 
-            <section id="backup" class="section panel">
+            <section id="backup" class="section panel" data-view="backup" hidden>
 
                 <div class="section-heading">
 
                     <div>
-
-                        <p class="eyebrow">PROTECT YOUR WORK</p>
 
                         <h2>Data Backup & Restore</h2>
 
@@ -958,6 +933,33 @@
             </footer>
 
         </main>
+
+        <nav class="mobile-tabs" aria-label="Quick navigation">
+            <a href="#dashboard"><span aria-hidden="true">▦</span>Home</a>
+            <a href="#tasks"><span aria-hidden="true">✓</span>Tasks</a>
+            <a href="#planner"><span aria-hidden="true">▣</span>Planner</a>
+            <a href="#notes"><span aria-hidden="true">▤</span>Notes</a>
+        </nav>
+        <dialog id="notesPdfDialog" class="pdf-dialog" aria-labelledby="pdfHeading">
+            <form id="notesPdfForm">
+                <div class="pdf-heading"><h2 id="pdfHeading">Export notes as PDF</h2><button type="button" id="pdfClose" class="dialog-close" aria-label="Close PDF export">×</button></div>
+                <p>Choose what to include and how to format the document.</p>
+                <label for="pdfTitle">Document title / suggested filename</label>
+                <input id="pdfTitle" type="text" maxlength="100" value="My study notes" required>
+                <label for="pdfScope">Content</label>
+                <select id="pdfScope"><option value="all">Entire note</option><option id="pdfSelectedOption" value="selected">Selected text</option></select>
+                <div class="pdf-grid">
+                    <div><label for="pdfPaper">Paper size</label><select id="pdfPaper"><option value="A4">A4</option><option value="Letter">Letter</option></select></div>
+                    <div><label for="pdfOrientation">Orientation</label><select id="pdfOrientation"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></div>
+                </div>
+                <label for="pdfTextSize">Text size</label>
+                <select id="pdfTextSize"><option value="11">Standard</option><option value="14">Large</option></select>
+                <label class="pdf-checkbox"><input id="pdfIncludeDate" type="checkbox" checked> Include today's date</label>
+                <p id="pdfMessage" class="pdf-message" role="status"></p>
+                <div class="pdf-actions"><button id="pdfCancel" type="button" class="theme-toggle">Cancel</button><button type="submit" class="primary-btn">Save as PDF</button></div>
+                <small>In the print dialog, choose “Save as PDF” as the destination. Your notes stay on your device.</small>
+            </form>
+        </dialog>
 
     </div>
 

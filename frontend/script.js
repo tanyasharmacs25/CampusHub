@@ -64,6 +64,99 @@ document.addEventListener("DOMContentLoaded", () => {
     let noteQueue = Promise.resolve(true);
 
     const pendingRequests = new Set();
+    const SESSION_KEY = "campushub_session_v2:" + API;
+    const EXPIRY_MESSAGE = "Your session expired. Please sign in again. Unsaved changes may have been lost.";
+
+    // Store only the signed access token and profile, never the password.
+    // sessionStorage survives refresh in this tab; explicit logout removes it.
+    function jwtExpiry(accessToken) {
+        try {
+            const parts = accessToken.split(".");
+            if (parts.length !== 3) return 0;
+            const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+            return Number.isFinite(payload.exp) ? payload.exp * 1000 : 0;
+        } catch {
+            return 0;
+        }
+    }
+
+    function clearStoredSession() {
+        try { sessionStorage.removeItem(SESSION_KEY); } catch {}
+    }
+
+    function storeSession() {
+        try {
+            sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token, user: currentUser }));
+        } catch {
+            // Some browser privacy settings block storage. Login still works.
+        }
+    }
+
+    function readStoredSession() {
+        try {
+            const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) || "null");
+            if (!saved) return null;
+            if (typeof saved.token !== "string" || !saved.user ||
+                saved.user.id == null || typeof saved.user.name !== "string" ||
+                typeof saved.user.email !== "string" || jwtExpiry(saved.token) <= Date.now()) {
+                clearStoredSession();
+                return null;
+            }
+            return saved;
+        } catch {
+            clearStoredSession();
+            return null;
+        }
+    }
+
+    function showWorkspace() {
+        if (!token || !currentUser || ending) return;
+        const expiry = jwtExpiry(token);
+        if (expiry && expiry <= Date.now()) {
+            endSession(EXPIRY_MESSAGE);
+            return;
+        }
+        $("welcomeName").textContent = "Welcome back, " + currentUser.name + "!";
+        $("profileName").textContent = currentUser.name;
+        $("profileEmail").textContent = currentUser.email;
+        $("profileAvatar").textContent = currentUser.name.trim().charAt(0).toUpperCase() || "S";
+        loginForm.reset();
+        registerForm.reset();
+        authScreen.hidden = true;
+        workspace.hidden = false;
+        workspace.inert = false;
+        navigateTo(routeFromHash(), false);
+        updateNoteWordCount();
+        clearTimeout(sessionTimer);
+        // Do not extend the JWT lifetime when restoring after refresh.
+        sessionTimer = setTimeout(() => endSession(EXPIRY_MESSAGE),
+            Math.min(2147483647, expiry ? Math.max(0, expiry - Date.now()) : 3600000));
+    }
+
+    async function restoreSession() {
+        const saved = readStoredSession();
+        if (!saved) return;
+        setAuthBusy(true);
+        setAuthMessage("Restoring your workspace… The first connection may take a moment.");
+        token = saved.token;
+        currentUser = saved.user;
+        try {
+            // The server still validates the token for every protected request.
+            await loadApplicationData();
+            if (!ending) showWorkspace();
+        } catch (error) {
+            if (ending) return;
+            token = null;
+            currentUser = null;
+            tasks = [];
+            sessions = [];
+            notesArea.value = "";
+            lastSavedNote = "";
+            setAuthMessage("Could not restore your workspace. Refresh to retry, or sign in again.", true);
+        } finally {
+            setAuthBusy(false);
+        }
+    }
 
     function setAuthMessage(message, error = false) {
         authMessage.textContent = message;
@@ -100,6 +193,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (ending) return;
 
         ending = true;
+        clearStoredSession();
 
         token = null;
         currentUser = null;
@@ -382,6 +476,7 @@ document.addEventListener("DOMContentLoaded", () => {
         notesArea.value = remoteNotes.content ?? "";
 
         lastSavedNote = notesArea.value;
+        updateNoteWordCount();
 
         saveMessage.textContent =
             "Your notes are saved automatically to your account.";
@@ -419,6 +514,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         setAuthBusy(true);
 
+        clearStoredSession();
         setAuthMessage("Connecting to server... The first request may take up to 3 minutes. Please wait.");
 
         try {
@@ -459,37 +555,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
             if (ending) return;
 
-            $("welcomeName").textContent =
-                "Welcome back, " + user.name + "! ✦";
-
-            $("profileName").textContent = user.name;
-
-            $("profileEmail").textContent = user.email;
-
-            $("profileAvatar").textContent =
-                user.name.trim().charAt(0).toUpperCase() || "S";
-
-            loginForm.reset();
-
-            registerForm.reset();
-
-            authScreen.hidden = true;
-
-            workspace.hidden = false;
-
-            workspace.inert = false;
-
-            window.scrollTo(0, 0);
-
-            sessionTimer = setTimeout(() => {
-
-                endSession(
-                    "Your session expired. Please sign in again. Unsaved changes may have been lost."
-                );
-
-            }, 3600000);
-
-            showToast("Signed in successfully.");
+            storeSession();
+            showWorkspace();
+            if (!ending) showToast("Signed in successfully.");
 
         } catch (error) {
 
@@ -2308,6 +2376,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     notesArea.addEventListener("input", () => {
+        updateNoteWordCount();
 
         if (!token || ending || mutationBusy) return;
 
@@ -2741,6 +2810,7 @@ document.addEventListener("DOMContentLoaded", () => {
             notesArea.value = backup.notes;
 
             lastSavedNote = backup.notes;
+            updateNoteWordCount();
 
             saveTasks();
 
@@ -2854,6 +2924,7 @@ document.addEventListener("DOMContentLoaded", () => {
             notesArea.value = "";
 
             lastSavedNote = "";
+            updateNoteWordCount();
 
             saveTasks();
 
@@ -2935,48 +3006,130 @@ document.addEventListener("DOMContentLoaded", () => {
 
     setDateMinimum();
 
-    document.querySelectorAll(".nav-link").forEach(link => {
+    const viewNames = {
+        dashboard: "Dashboard",
+        analytics: "Analytics",
+        tasks: "My Tasks",
+        planner: "Study Planner",
+        notes: "My Notes",
+        backup: "Backup & Restore"
+    };
 
-        link.addEventListener("click", () => {
+    function routeFromHash() {
+        const name = location.hash.slice(1);
+        return Object.hasOwn(viewNames, name) ? name : "dashboard";
+    }
 
-            document.querySelectorAll(".nav-link")
-                .forEach(item => {
-
-                    item.classList.remove("active");
-                });
-
-            link.classList.add("active");
-
-            closeSidebar();
+    function navigateTo(view, push = true, focus = false) {
+        if (!Object.hasOwn(viewNames, view)) view = "dashboard";
+        document.querySelectorAll("[data-view]").forEach(section => {
+            section.hidden = section.dataset.view !== view;
         });
-    });
+        document.querySelectorAll(".nav-link, .mobile-tabs a").forEach(link => {
+            const active = link.getAttribute("href") === "#" + view;
+            link.classList.toggle("active", active);
+            if (active) link.setAttribute("aria-current", "page");
+            else link.removeAttribute("aria-current");
+        });
+        $("pageTitle").textContent = viewNames[view];
+        $("viewLabel").textContent = "Workspace / " + viewNames[view];
+        if (push && location.hash !== "#" + view) {
+            history.pushState(null, "", "#" + view);
+        }
+        closeSidebar();
+        window.scrollTo({ top: 0, behavior: "instant" });
+        if (focus) $("pageTitle").focus({ preventScroll: true });
+    }
 
     document.querySelectorAll('a[href^="#"]').forEach(link => {
-
-        link.addEventListener("click", () => {
-
-            const target = document.querySelector(
-
-                link.getAttribute("href")
-
-            );
-
-            if (target) {
-
-                target.classList.add(
-                    "section-highlight"
-                );
-
-                window.setTimeout(() => {
-
-                    target.classList.remove(
-                        "section-highlight"
-                    );
-
-                }, 900);
-            }
+        const view = link.getAttribute("href").slice(1);
+        if (!Object.hasOwn(viewNames, view)) return;
+        link.addEventListener("click", event => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            if (token && !ending) navigateTo(view, true, true);
         });
     });
+    window.addEventListener("hashchange", () => {
+        if (token && !ending && !workspace.hidden) navigateTo(routeFromHash(), false);
+    });
+
+    // =========================================
+    // CUSTOM NOTES PDF EXPORT (local print, no network)
+    // =========================================
+    function updateNoteWordCount() {
+        const count = notesArea.value.trim() ? notesArea.value.trim().split(/\s+/).length : 0;
+        $("noteWordCount").textContent = count + (count === 1 ? " word" : " words");
+    }
+
+    const pdfDialog = $("notesPdfDialog");
+    let selectedNoteText = "";
+    let printCleanup = null;
+
+    $("exportNotesPdf").addEventListener("click", () => {
+        if (!token || ending || !notesArea.value.trim()) {
+            showToast("Write a note before exporting.", "info");
+            return;
+        }
+        selectedNoteText = notesArea.value.slice(notesArea.selectionStart, notesArea.selectionEnd);
+        $("pdfSelectedOption").disabled = !selectedNoteText.trim();
+        $("pdfScope").value = selectedNoteText.trim() ? "selected" : "all";
+        $("pdfMessage").textContent = "";
+        pdfDialog.showModal();
+    });
+    $("pdfClose").addEventListener("click", () => pdfDialog.close());
+    $("pdfCancel").addEventListener("click", () => pdfDialog.close());
+    pdfDialog.addEventListener("close", () => { selectedNoteText = ""; });
+
+    $("notesPdfForm").addEventListener("submit", event => {
+        event.preventDefault();
+        if (!token || ending || printCleanup) return;
+        const title = $("pdfTitle").value.trim();
+        const content = $("pdfScope").value === "selected" ? selectedNoteText : notesArea.value;
+        if (!title || !content.trim()) {
+            $("pdfMessage").textContent = "Enter a title and select non-empty notes.";
+            return;
+        }
+        const paper = $("pdfPaper").value === "Letter" ? "Letter" : "A4";
+        const orientation = $("pdfOrientation").value === "landscape" ? "landscape" : "portrait";
+        const fontSize = $("pdfTextSize").value === "14" ? "14pt" : "11pt";
+        const article = document.createElement("article");
+        article.id = "notesPrintDocument";
+        const heading = document.createElement("h1");
+        heading.textContent = title;
+        article.append(heading);
+        if ($("pdfIncludeDate").checked) {
+            const date = document.createElement("p");
+            date.className = "print-date";
+            date.textContent = new Date().toLocaleDateString(undefined, { dateStyle: "long" });
+            article.append(date);
+        }
+        const body = document.createElement("div");
+        body.className = "print-note-body";
+        body.textContent = content;
+        body.style.fontSize = fontSize;
+        article.append(body);
+        const style = document.createElement("style");
+        style.textContent = "@page { size: " + paper + " " + orientation + "; margin: 18mm; }";
+        const previousTitle = document.title;
+        document.title = title.replace(/[<>:"/\\|?*]/g, "-");
+        document.head.append(style);
+        document.body.append(article);
+        document.body.classList.add("printing-notes");
+        printCleanup = () => {
+            document.body.classList.remove("printing-notes");
+            article.remove();
+            style.remove();
+            document.title = previousTitle;
+            printCleanup = null;
+        };
+        pdfDialog.close();
+        try { window.print(); } catch {
+            if (printCleanup) printCleanup();
+            showToast("Could not open the print dialog. Please try again.", "error");
+        }
+    });
+    window.addEventListener("afterprint", () => { if (printCleanup) printCleanup(); });
 
     // =========================================
     // EVENT LISTENERS
@@ -3044,5 +3197,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
     } catch {}
+
+    restoreSession();
 
 });
