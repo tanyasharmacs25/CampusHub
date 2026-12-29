@@ -6,6 +6,15 @@ document.addEventListener("DOMContentLoaded", () => {
         ? "http://localhost:8080/api"
         : "https://campushub-backend-r6so.onrender.com/api";
 
+    // Warm the backend once when the website opens.
+    if (API.startsWith("https://")) {
+        fetch(API + "/health", {
+            cache: "no-store",
+            credentials: "omit"
+        }).catch(() => {});
+    }
+
+
     const sidebar = $("sidebar");
     const menuToggle = $("menuToggle");
     const sidebarClose = $("sidebarClose");

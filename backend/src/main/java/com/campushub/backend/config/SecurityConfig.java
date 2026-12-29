@@ -54,6 +54,7 @@ public class SecurityConfig {
                                 DispatcherType.ERROR).permitAll()
                         .requestMatchers(
                                 HttpMethod.OPTIONS, "/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/health").permitAll()
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/auth/register",
