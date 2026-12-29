@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#7657e8">
     <title>CampusHub | Student Workspace</title>
-    <link rel="stylesheet" href="style.css?v=3.4">
+    <link rel="stylesheet" href="style.css?v=3.5">
 </head>
 <body>
 
@@ -183,6 +183,10 @@
 
                 <a href="#planner" class="nav-link" aria-label="Study Planner" title="Study Planner">
                     <span class="nav-icon" aria-hidden="true">▣</span><span class="nav-text">Study Planner</span>
+                </a>
+
+                <a href="#calendar" class="nav-link" aria-label="Calendar" title="Calendar">
+                    <span class="nav-icon" aria-hidden="true">▦</span><span class="nav-text">Calendar</span>
                 </a>
 
                 <a href="#focus" class="nav-link" aria-label="Focus Timer" title="Focus Timer">
@@ -371,6 +375,7 @@
                 <div class="quick-grid">
                     <a class="quick-card" href="#tasks"><span class="quick-icon purple" aria-hidden="true">✓</span><span><strong>Manage tasks</strong><small>Add, edit or complete tasks</small></span><span class="quick-arrow" aria-hidden="true">→</span></a>
                     <a class="quick-card" href="#planner"><span class="quick-icon green" aria-hidden="true">▣</span><span><strong>Study planner</strong><small>Schedule your next session</small></span><span class="quick-arrow" aria-hidden="true">→</span></a>
+                    <a class="quick-card" href="#calendar"><span class="quick-icon purple" aria-hidden="true">▦</span><span><strong>Calendar</strong><small>See deadlines and study sessions</small></span><span class="quick-arrow" aria-hidden="true">→</span></a>
                     <a class="quick-card" href="#focus"><span class="quick-icon purple" aria-hidden="true">◷</span><span><strong>Focus timer</strong><small id="focusDashboardStatus">Start a focused study block</small></span><span class="quick-arrow" aria-hidden="true">→</span></a>
                     <a class="quick-card" href="#notes"><span class="quick-icon orange" aria-hidden="true">▤</span><span><strong>My notes</strong><small>Write, save or export notes</small></span><span class="quick-arrow" aria-hidden="true">→</span></a>
                 </div>
@@ -874,6 +879,53 @@
 
             </section>
 
+            <!-- STUDY CALENDAR -->
+            <section id="calendar" class="section panel calendar-section" data-view="calendar" hidden>
+                <div class="section-heading">
+                    <div><h2>Study calendar</h2><p>Plan your deadlines and study sessions in one place.</p></div>
+                </div>
+                <div class="calendar-overview" aria-label="Month overview">
+                    <div><span>Task deadlines</span><strong id="calendarMonthTasks">0</strong></div>
+                    <div><span>Study sessions</span><strong id="calendarMonthSessions">0</strong></div>
+                    <div><span>Overdue tasks</span><strong id="calendarMonthOverdue">0</strong></div>
+                </div>
+                <div class="calendar-toolbar">
+                    <div class="calendar-month-controls">
+                        <button id="calendarPrev" class="theme-toggle calendar-arrow" type="button" aria-label="Previous month">‹</button>
+                        <h3 id="calendarMonthTitle" aria-live="polite"></h3>
+                        <button id="calendarNext" class="theme-toggle calendar-arrow" type="button" aria-label="Next month">›</button>
+                        <button id="calendarToday" class="theme-toggle" type="button">Today</button>
+                        <label class="calendar-date-jump" for="calendarJumpDate"><span class="sr-only">Jump to date</span><input id="calendarJumpDate" type="date" min="1000-01-01" max="9999-12-31" title="Jump to date"></label>
+                    </div>
+                    <div class="calendar-filters">
+                        <div class="task-view-switch" role="group" aria-label="Filter calendar">
+                            <button id="calendarFilterAll" type="button" aria-pressed="true">All</button>
+                            <button id="calendarFilterTasks" type="button" aria-pressed="false">Tasks</button>
+                            <button id="calendarFilterSessions" type="button" aria-pressed="false">Sessions</button>
+                        </div>
+                        <label class="calendar-completed"><input id="calendarShowCompleted" type="checkbox" checked> Show completed</label>
+                    </div>
+                </div>
+                <div class="calendar-layout">
+                    <div class="calendar-main">
+                        <div class="calendar-weekdays" aria-hidden="true"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+                        <div id="calendarDays" class="calendar-days" role="group" aria-label="Select a date"></div>
+                        <div class="calendar-legend"><span><i class="calendar-dot calendar-task-color"></i> Task</span><span><i class="calendar-dot calendar-session-color"></i> Study session</span><span><i class="calendar-dot calendar-overdue-color"></i> Overdue</span></div>
+                    </div>
+                    <aside class="calendar-agenda" aria-labelledby="calendarAgendaTitle">
+                        <div class="calendar-agenda-heading"><div><span>Day schedule</span><h3 id="calendarAgendaTitle"></h3></div><span class="calendar-agenda-count" id="calendarAgendaCount">0 items</span></div>
+                        <div id="calendarAgendaList" class="calendar-agenda-list"></div>
+                        <div class="calendar-add-actions">
+                            <button id="calendarAddTask" class="primary-btn" type="button">+ Add task</button>
+                            <button id="calendarAddSession" class="theme-toggle" type="button">+ Study session</button>
+                        </div>
+                        <p id="calendarPastNotice" class="calendar-note" hidden>New study sessions can be scheduled for today or later.</p>
+                    </aside>
+                </div>
+                <p id="calendarUndatedNotice" class="calendar-note" hidden></p>
+                <p class="calendar-note">Study sessions use your cloud data. Task deadlines are stored in this browser for your account and included in backups.</p>
+            </section>
+
             <!-- FOCUS TIMER -->
             <section id="focus" class="section panel focus-section" data-view="focus" hidden>
                 <div class="section-heading">
@@ -1131,6 +1183,7 @@
             <a href="#dashboard"><span aria-hidden="true">▦</span>Home</a>
             <a href="#tasks"><span aria-hidden="true">✓</span>Tasks</a>
             <a href="#planner"><span aria-hidden="true">▣</span>Planner</a>
+            <a href="#calendar"><span aria-hidden="true">▦</span>Calendar</a>
             <a href="#focus"><span aria-hidden="true">◷</span>Focus</a>
             <a href="#notes"><span aria-hidden="true">▤</span>Notes</a>
         </nav>
@@ -1146,6 +1199,7 @@
                 <button id="jumpAnalytics" type="button"><span aria-hidden="true">▥</span>Analytics<span aria-hidden="true">→</span></button>
                 <button id="jumpTasks" type="button"><span aria-hidden="true">✓</span>My Tasks<span aria-hidden="true">→</span></button>
                 <button id="jumpPlanner" type="button"><span aria-hidden="true">▣</span>Study Planner<span aria-hidden="true">→</span></button>
+                <button id="jumpCalendar" type="button"><span aria-hidden="true">▦</span>Calendar<span aria-hidden="true">→</span></button>
                 <button id="jumpFocus" type="button"><span aria-hidden="true">◷</span>Focus Timer<span aria-hidden="true">→</span></button>
                 <button id="jumpNotes" type="button"><span aria-hidden="true">▤</span>My Notes<span aria-hidden="true">→</span></button>
                 <button id="jumpBackup" type="button"><span aria-hidden="true">⇩</span>Backup &amp; Restore<span aria-hidden="true">→</span></button>
@@ -1213,7 +1267,7 @@
 
     </div>
 
-    <script src="script.js?v=3.4"></script>
+    <script src="script.js?v=3.5"></script>
 
 </body>
 </html>

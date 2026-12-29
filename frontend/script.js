@@ -256,6 +256,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         ending = true;
         clearFocusMemory();
+        clearCalendarMemory();
         setWorkspaceBusy(false);
         clearTimeout(authSlowTimer);
         clearStoredSession();
@@ -1629,6 +1630,7 @@ document.addEventListener("DOMContentLoaded", () => {
         updateRecentActivity();
         updateProductivityInsights();
         updateWeeklyAnalytics();
+        refreshVisibleCalendar();
     }
 
     // =========================================
@@ -2416,6 +2418,7 @@ document.addEventListener("DOMContentLoaded", () => {
         updateProductivityInsights();
 
         updateWeeklyAnalytics();
+        refreshVisibleCalendar();
     }
 
     function updateNextSession() {
@@ -3889,11 +3892,257 @@ document.addEventListener("DOMContentLoaded", () => {
 
     setDateMinimum();
 
+    // =========================================
+    // STUDY CALENDAR
+    // =========================================
+
+    const calendarSection = $("calendar");
+    const calendarFilterButtons = {
+        all: $("calendarFilterAll"),
+        task: $("calendarFilterTasks"),
+        session: $("calendarFilterSessions")
+    };
+    let calendarSelected = getLocalDateString(new Date());
+    let calendarMonth = calendarSelected.slice(0, 7);
+    let calendarFilter = "all";
+
+    function calendarDate(value) {
+        const [year, month, day] = value.split("-").map(Number);
+        return new Date(year, month - 1, day, 12);
+    }
+
+    function calendarMonthStart() {
+        return calendarDate(calendarMonth + "-01");
+    }
+
+    function calendarItems() {
+        const items = [
+            ...tasks.filter(task => isValidDate(task.dueDate)).map(task => ({
+                kind: "task", id: task.id, name: task.name, date: task.dueDate,
+                completed: task.completed, category: task.category, priority: task.priority,
+                status: taskStatusLabels[taskStatus(task)], overdue: taskDueState(task) === "overdue"
+            })),
+            ...sessions.filter(session => isValidDate(session.date)).map(session => ({
+                kind: "session", id: session.id, name: session.subject, date: session.date,
+                completed: session.completed, time: session.time, duration: session.duration,
+                status: session.completed ? "Completed" : "Scheduled", overdue: false
+            }))
+        ];
+        return items.sort((a, b) => a.date.localeCompare(b.date) ||
+            Number(a.completed) - Number(b.completed) ||
+            (a.kind !== b.kind ? (a.kind === "task" ? -1 : 1) : (a.time || "").localeCompare(b.time || "")) ||
+            a.name.localeCompare(b.name));
+    }
+
+    function calendarNode(tag, className, value) {
+        const el = document.createElement(tag);
+        if (className) el.className = className;
+        if (value !== undefined) el.textContent = value;
+        return el;
+    }
+
+    function calendarSelectDate(date, focus = false) {
+        if (!isValidDate(date)) return;
+        calendarSelected = date;
+        calendarMonth = date.slice(0, 7);
+        renderCalendar(focus);
+    }
+
+    function changeCalendarMonth(delta) {
+        const date = calendarMonthStart();
+        date.setMonth(date.getMonth() + delta);
+        if (date.getFullYear() < 1000 || date.getFullYear() > 9999) return;
+        const month = getLocalDateString(date).slice(0, 7);
+        if (month === getLocalDateString(new Date()).slice(0, 7)) {
+            calendarSelectDate(getLocalDateString(new Date()));
+        } else {
+            calendarSelectDate(month + "-01");
+        }
+    }
+
+    function calendarDateKey(event, date) {
+        const moves = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+        if (!Object.hasOwn(moves, event.key)) return;
+        event.preventDefault();
+        const next = calendarDate(date);
+        next.setDate(next.getDate() + moves[event.key]);
+        calendarSelectDate(getLocalDateString(next), true);
+    }
+
+    function calendarEventClass(item) {
+        return item.overdue ? "calendar-overdue-color" :
+            item.kind === "task" ? "calendar-task-color" : "calendar-session-color";
+    }
+
+    function renderCalendarAgenda(items, today) {
+        const dayItems = items.filter(item => item.date === calendarSelected);
+        $("calendarAgendaTitle").textContent = calendarDate(calendarSelected).toLocaleDateString("en-IN", {
+            weekday: "long", day: "numeric", month: "short"
+        });
+        $("calendarAgendaCount").textContent = dayItems.length + (dayItems.length === 1 ? " item" : " items");
+        const list = $("calendarAgendaList");
+        list.replaceChildren();
+        if (!dayItems.length) {
+            list.append(calendarNode("p", "calendar-empty", "No matching items for this date."));
+        }
+        for (const item of dayItems) {
+            const row = calendarNode("article", "calendar-agenda-item " + (item.completed ? "calendar-item-done" : ""));
+            const tag = calendarNode("span", "calendar-event-label " + calendarEventClass(item),
+                item.kind === "task" ? (item.overdue ? "Overdue task" : "Task deadline") : "Study session");
+            const title = calendarNode("h4", "", item.name);
+            const meta = item.kind === "task" ? [
+                item.priority + " priority", item.category, item.status
+            ].filter(Boolean).join(" · ") : [
+                formatTime(item.time), item.duration + " min", item.status
+            ].join(" · ");
+            const controls = calendarNode("div", "calendar-event-actions");
+            const complete = calendarNode("button", "theme-toggle", item.completed ? "Reopen" : "Complete");
+            complete.type = "button";
+            complete.setAttribute("aria-label", (item.completed ? "Reopen " : "Complete ") + item.name);
+            complete.addEventListener("click", () =>
+                runMutation(item.kind === "task" ? toggleTask : toggleSession)(item.id)
+            );
+            const edit = calendarNode("button", "theme-toggle", "Edit");
+            edit.type = "button";
+            edit.setAttribute("aria-label", "Edit " + item.name);
+            edit.addEventListener("click", () => {
+                if (item.kind === "task") openTaskEditor(item.id);
+                else runMutation(editSession)(item.id);
+            });
+            controls.append(complete, edit);
+            row.append(tag, title, calendarNode("p", "calendar-event-meta", meta), controls);
+            list.append(row);
+        }
+        const past = calendarSelected < today;
+        $("calendarAddSession").disabled = past;
+        $("calendarPastNotice").hidden = !past;
+    }
+
+    function renderCalendar(focus = false) {
+        if (!token || !currentUser || ending || workspace.hidden) return;
+        const today = getLocalDateString(new Date());
+        const monthStart = calendarMonthStart();
+        const allItems = calendarItems();
+        const monthItems = allItems.filter(item => item.date.slice(0, 7) === calendarMonth);
+        const visible = allItems.filter(item =>
+            (calendarFilter === "all" || item.kind === calendarFilter) &&
+            ($("calendarShowCompleted").checked || !item.completed)
+        );
+        $("calendarJumpDate").value = calendarSelected;
+        $("calendarMonthTitle").textContent = monthStart.toLocaleDateString("en-IN", {month: "long", year: "numeric"});
+        $("calendarMonthTasks").textContent = String(monthItems.filter(item => item.kind === "task").length);
+        $("calendarMonthSessions").textContent = String(monthItems.filter(item => item.kind === "session").length);
+        $("calendarMonthOverdue").textContent = String(monthItems.filter(item => item.overdue).length);
+        $("calendarPrev").disabled = calendarMonth === "1000-01";
+        $("calendarNext").disabled = calendarMonth === "9999-12";
+        for (const [kind, button] of Object.entries(calendarFilterButtons)) {
+            button.setAttribute("aria-pressed", String(calendarFilter === kind));
+        }
+        const undated = tasks.filter(task => !isValidDate(task.dueDate)).length;
+        $("calendarUndatedNotice").hidden = !undated;
+        $("calendarUndatedNotice").textContent = undated ?
+            undated + (undated === 1 ? " task does" : " tasks do") + " not have a due date. Set deadlines in My Tasks to show them here." : "";
+
+        const byDate = new Map();
+        for (const item of visible) {
+            if (!byDate.has(item.date)) byDate.set(item.date, []);
+            byDate.get(item.date).push(item);
+        }
+        const first = new Date(monthStart.getTime());
+        first.setDate(first.getDate() - (first.getDay() + 6) % 7);
+        const grid = $("calendarDays");
+        grid.replaceChildren();
+        let selectedButton = null;
+        for (let i = 0; i < 42; i++) {
+            const date = new Date(first.getTime());
+            date.setDate(first.getDate() + i);
+            const key = getLocalDateString(date);
+            const isCurrent = key.slice(0, 7) === calendarMonth;
+            const isSelected = key === calendarSelected;
+            const items = byDate.get(key) || [];
+            const day = calendarNode("button", "calendar-day");
+            day.type = "button";
+            day.dataset.date = key;
+            day.tabIndex = isSelected ? 0 : -1;
+            day.disabled = !isValidDate(key);
+            day.classList.toggle("calendar-outside", !isCurrent);
+            day.classList.toggle("calendar-selected", isSelected);
+            day.classList.toggle("calendar-is-today", key === today);
+            day.setAttribute("aria-pressed", String(isSelected));
+            if (key === today) day.setAttribute("aria-current", "date");
+            day.setAttribute("aria-label", date.toLocaleDateString("en-IN", {
+                weekday: "long", day: "numeric", month: "long", year: "numeric"
+            }) + ", " + items.length + (items.length === 1 ? " item" : " items") +
+                (items.some(item => item.overdue) ? ", overdue task" : ""));
+            const top = calendarNode("span", "calendar-day-top");
+            top.append(calendarNode("span", "calendar-day-number", String(date.getDate())));
+            if (items.length) top.append(calendarNode("span", "calendar-day-count", String(items.length)));
+            const events = calendarNode("span", "calendar-day-events");
+            for (const item of items.slice(0, 2)) {
+                const chip = calendarNode("span", "calendar-event-chip " + calendarEventClass(item) +
+                    (item.completed ? " calendar-chip-done" : ""), item.name);
+                events.append(chip);
+            }
+            if (items.length > 2) events.append(calendarNode("span", "calendar-more", "+" + (items.length - 2) + " more"));
+            const dots = calendarNode("span", "calendar-mobile-dots");
+            for (const kind of [...new Set(items.map(calendarEventClass))]) dots.append(calendarNode("i", "calendar-dot " + kind));
+            day.append(top, events, dots);
+            day.addEventListener("click", () => calendarSelectDate(key, true));
+            day.addEventListener("keydown", event => calendarDateKey(event, key));
+            grid.append(day);
+            if (isSelected) selectedButton = day;
+        }
+        renderCalendarAgenda(visible, today);
+        if (focus && selectedButton) selectedButton.focus({preventScroll: true});
+    }
+
+    function refreshVisibleCalendar() {
+        if (!calendarSection.hidden && !workspace.hidden && token && !ending) renderCalendar();
+    }
+
+    function clearCalendarMemory() {
+        $("calendarDays").replaceChildren();
+        $("calendarAgendaList").replaceChildren();
+        calendarSelected = getLocalDateString(new Date());
+        calendarMonth = calendarSelected.slice(0, 7);
+        calendarFilter = "all";
+        $("calendarShowCompleted").checked = true;
+    }
+
+    $("calendarShowCompleted").checked = true;
+    $("calendarPrev").addEventListener("click", () => changeCalendarMonth(-1));
+    $("calendarNext").addEventListener("click", () => changeCalendarMonth(1));
+    $("calendarToday").addEventListener("click", () => calendarSelectDate(getLocalDateString(new Date())));
+    $("calendarJumpDate").addEventListener("change", () => {
+        const date = $("calendarJumpDate").value;
+        if (isValidDate(date)) calendarSelectDate(date);
+        else $("calendarJumpDate").value = calendarSelected;
+    });
+    $("calendarShowCompleted").addEventListener("change", () => renderCalendar());
+    for (const [kind, button] of Object.entries(calendarFilterButtons)) {
+        button.addEventListener("click", () => {calendarFilter = kind; renderCalendar();});
+    }
+    $("calendarAddTask").addEventListener("click", () => {
+        if (!token || ending || mutationBusy) return;
+        navigateTo("tasks");
+        taskDueDate.value = calendarSelected;
+        taskInput.focus();
+    });
+    $("calendarAddSession").addEventListener("click", () => {
+        if (!token || ending || mutationBusy || calendarSelected < getLocalDateString(new Date())) return;
+        navigateTo("planner");
+        setDateMinimum();
+        $("studyDate").value = calendarSelected;
+        $("subject").focus();
+    });
+
+
     const viewNames = {
         dashboard: "Dashboard",
         analytics: "Analytics",
         tasks: "My Tasks",
         planner: "Study Planner",
+        calendar: "Calendar",
         focus: "Focus Timer",
         notes: "My Notes",
         backup: "Backup & Restore"
@@ -3917,6 +4166,7 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         if (view === "dashboard") updateNextSession();
         if (view === "tasks") displayTasks();
+        if (view === "calendar") renderCalendar();
         if (view === "focus" || view === "dashboard") tickFocusTimer();
         $("pageTitle").textContent = viewNames[view];
         $("viewLabel").textContent = "Workspace / " + viewNames[view];
@@ -3948,7 +4198,8 @@ document.addEventListener("DOMContentLoaded", () => {
         ["dashboard", "jumpDashboard", "home overview"],
         ["analytics", "jumpAnalytics", "reports progress statistics"],
         ["tasks", "jumpTasks", "todo assignments"],
-        ["planner", "jumpPlanner", "study session schedule calendar"],
+        ["planner", "jumpPlanner", "study session schedule"],
+        ["calendar", "jumpCalendar", "dates deadlines month timetable"],
         ["focus", "jumpFocus", "pomodoro countdown timer concentration break"],
         ["notes", "jumpNotes", "editor pdf notebook"],
         ["backup", "jumpBackup", "export import restore data"]
@@ -4001,6 +4252,7 @@ document.addEventListener("DOMContentLoaded", () => {
             updateNextSession();
             tickFocusTimer();
             if (!mutationBusy && routeFromHash() === "tasks" && !taskEditDialog.open) displayTasks();
+            if (!mutationBusy && routeFromHash() === "calendar" && !taskEditDialog.open) renderCalendar();
         }
     });
 
