@@ -13,7 +13,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/tasks")
-@CrossOrigin(origins = "*")
 public class TaskController {
     private final TaskService service;
 
@@ -62,3 +61,4 @@ public class TaskController {
         return ResponseEntity.status(HttpStatus.CONFLICT).build();
     }
 }
+

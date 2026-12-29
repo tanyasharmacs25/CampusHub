@@ -8,6 +8,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.DateTimeException;
 
 @Service
 public class StudySessionService {
@@ -49,6 +52,7 @@ public class StudySessionService {
     public StudySession create(
             StudySession session, String email) {
 
+        validateSession(session);
         session.setId(null);
         session.setUserId(getUserId(email));
 
@@ -61,6 +65,7 @@ public class StudySessionService {
             String email) {
 
         StudySession existing = getById(id, email);
+        validateSession(session);
 
         existing.setSubject(session.getSubject());
         existing.setDate(session.getDate());
@@ -71,9 +76,28 @@ public class StudySessionService {
         return repository.save(existing);
     }
 
+    private void validateSession(StudySession session) {
+        String subject = session.getSubject();
+        if (subject == null || subject.isBlank() || subject.trim().length() > 80 ||
+                session.getDuration() <= 0 || session.getDuration() > 1440 ||
+                session.getDate() == null || !session.getDate().matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") ||
+                session.getTime() == null || !session.getTime().matches("[0-9]{2}:[0-9]{2}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid study session");
+        }
+        try {
+            LocalDate date = LocalDate.parse(session.getDate());
+            LocalTime.parse(session.getTime());
+            if (date.getYear() < 1000) throw new DateTimeException("Invalid year");
+        } catch (DateTimeException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid study date or time");
+        }
+        session.setSubject(subject.trim());
+    }
+
     @Transactional
     public void delete(Long id, String email) {
         StudySession session = getById(id, email);
         repository.delete(session);
     }
 }
+

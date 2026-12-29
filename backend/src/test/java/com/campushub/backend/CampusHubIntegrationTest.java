@@ -159,6 +159,55 @@ class CampusHubIntegrationTest {
             .andExpect(status().isForbidden());
     }
 
+    @Test void studySessionsAndQuickNotesRejectCrossAccountAccess() throws Exception {
+        User first = account(), second = account();
+        byte[] session = json.writeValueAsBytes(Map.of("subject", "Private session",
+                "date", "2027-01-01", "time", "09:00", "duration", 60, "completed", false));
+        String body = mvc.perform(post("/api/sessions").header("Authorization", tokenFor(first))
+                .contentType(MediaType.APPLICATION_JSON).content(session))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long id = json.readTree(body).get("id").asLong();
+        mvc.perform(get("/api/sessions/" + id).header("Authorization", tokenFor(second)))
+                .andExpect(status().isNotFound());
+        mvc.perform(put("/api/sessions/" + id).header("Authorization", tokenFor(second))
+                .contentType(MediaType.APPLICATION_JSON).content(session)).andExpect(status().isNotFound());
+        mvc.perform(delete("/api/sessions/" + id).header("Authorization", tokenFor(second)))
+                .andExpect(status().isNotFound());
+        mvc.perform(put("/api/notes").header("Authorization", tokenFor(first))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsBytes(Map.of("content", "Private note"))))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/notes").header("Authorization", tokenFor(second)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content").value(""));
+    }
+
+    @Test void invalidStudyDataIsRejected() throws Exception {
+        User user = account();
+        for (var invalid : java.util.List.of(
+                Map.of("subject", "Test", "date", "2027-02-30", "time", "09:00", "duration", 60),
+                Map.of("subject", "Test", "date", "2027-02-28", "time", "25:00", "duration", 60),
+                Map.of("subject", "Test", "date", "2027-02-28", "time", "09:00", "duration", 0),
+                Map.of("subject", " ", "date", "2027-02-28", "time", "09:00", "duration", 60))) {
+            mvc.perform(post("/api/sessions").header("Authorization", tokenFor(user))
+                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(invalid)))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(get("/api/sessions").header("Authorization", tokenFor(user)))
+                .andExpect(status().isOk()).andExpect(content().json("[]"));
+    }
+
+    @Test void corsOnlyAllowsConfiguredFrontend() throws Exception {
+        mvc.perform(options("/api/tasks").header("Origin", "https://campushub-frontend-one.vercel.app")
+                .header("Access-Control-Request-Method", "GET")
+                .header("Access-Control-Request-Headers", "Authorization"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin", "https://campushub-frontend-one.vercel.app"));
+        mvc.perform(options("/api/tasks").header("Origin", "https://untrusted.example.test")
+                .header("Access-Control-Request-Method", "GET"))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist("Access-Control-Allow-Origin"));
+    }
+
     @Test void noteLibraryRevisionAndAccountIsolation() throws Exception {
         User first = account();
         User second = account();
