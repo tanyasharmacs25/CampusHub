@@ -66,6 +66,8 @@
                     Sign in
                 </button>
 
+                <button class="auth-link" id="showForgot" type="button">Forgot password?</button>
+
                 <p>
                     New to CampusHub?
                     <button class="auth-link"
@@ -123,6 +125,27 @@
                     </button>
                 </p>
 
+            </form>
+
+            <form id="forgotForm" class="auth-form" hidden>
+                <label for="forgotEmail">Account email</label>
+                <input id="forgotEmail" type="email" autocomplete="username" maxlength="254" required>
+                <button class="primary-btn" type="submit">Send reset code</button>
+                <button class="auth-link" id="forgotBack" type="button">Back to sign in</button>
+            </form>
+
+            <form id="resetForm" class="auth-form" hidden>
+                <label for="resetCode">Reset code from your email</label>
+                <input id="resetCode" type="text" autocomplete="one-time-code" minlength="32"
+                       maxlength="32" pattern="[A-Za-z0-9_\-]{32}" spellcheck="false" required>
+                <small>Copy the full code from the email. It expires after 10 minutes.</small>
+                <label for="resetPassword">New password</label>
+                <input id="resetPassword" type="password" autocomplete="new-password" minlength="8" maxlength="72" required>
+                <label for="resetConfirm">Confirm new password</label>
+                <input id="resetConfirm" type="password" autocomplete="new-password" minlength="8" maxlength="72" required>
+                <button class="primary-btn" type="submit">Reset password</button>
+                <button id="resetResend" class="auth-link" type="button">Request another code</button>
+                <button class="auth-link" id="resetBack" type="button">Back to sign in</button>
             </form>
 
             <!-- EMAIL VERIFICATION FORM -->

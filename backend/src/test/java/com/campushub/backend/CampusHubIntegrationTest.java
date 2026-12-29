@@ -179,4 +179,58 @@ class CampusHubIntegrationTest {
         mvc.perform(get("/api/notes/library").header("Authorization", tokenFor(second)))
             .andExpect(status().isOk()).andExpect(jsonPath("$.notebooks.length()").value(0));
     }
+
+    @Test void passwordRecoveryIsSingleUseAndRevokesOldSessions() throws Exception {
+        User user = account();
+        String email = user.getEmail();
+        String previousToken = tokenFor(user);
+        byte[] request = json.writeValueAsBytes(Map.of("email", email));
+        String existingBody = mvc.perform(post("/api/auth/forgot-password")
+                .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String unknownBody = mvc.perform(post("/api/auth/forgot-password")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsBytes(Map.of("email", email()))))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(existingBody).isEqualTo(unknownBody);
+        mvc.perform(post("/api/auth/forgot-password").contentType(MediaType.APPLICATION_JSON)
+                .content(request)).andExpect(status().isOk());
+        ArgumentCaptor<String> code = ArgumentCaptor.forClass(String.class);
+        verify(mail).sendPasswordResetEmail(eq(email), code.capture());
+        assertThat(code.getValue()).matches("[A-Za-z0-9_-]{32}");
+        String wrongCode = "A".repeat(32).equals(code.getValue()) ? "B".repeat(32) : "A".repeat(32);
+        String newPassword = "new-test-password";
+        mvc.perform(post("/api/auth/reset-password").contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsBytes(Map.of("email", email, "code", wrongCode, "password", newPassword))))
+                .andExpect(status().isBadRequest());
+        byte[] reset = json.writeValueAsBytes(Map.of("email", email, "code", code.getValue(), "password", newPassword));
+        mvc.perform(post("/api/auth/reset-password").contentType(MediaType.APPLICATION_JSON)
+                .content(reset)).andExpect(status().isOk());
+        mvc.perform(post("/api/auth/reset-password").contentType(MediaType.APPLICATION_JSON)
+                .content(reset)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/tasks").header("Authorization", previousToken))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsBytes(Map.of("email", email, "password", TEST_PASSWORD))))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsBytes(Map.of("email", email, "password", newPassword))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.token").isNotEmpty());
+    }
+
+    @Test void failedRecoveryEmailDoesNotRevealAccountOrPermitReset() throws Exception {
+        User user = account();
+        ArgumentCaptor<String> code = ArgumentCaptor.forClass(String.class);
+        doThrow(new MailSendException("Simulated mail failure"))
+                .when(mail).sendPasswordResetEmail(eq(user.getEmail()), anyString());
+        mvc.perform(post("/api/auth/forgot-password").contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsBytes(Map.of("email", user.getEmail()))))
+                .andExpect(status().isOk());
+        verify(mail).sendPasswordResetEmail(eq(user.getEmail()), code.capture());
+        mvc.perform(post("/api/auth/reset-password").contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsBytes(Map.of("email", user.getEmail(), "code", code.getValue(),
+                        "password", "new-test-password")))).andExpect(status().isBadRequest());
+        assertThat(encoder.matches(TEST_PASSWORD, users.findByEmail(user.getEmail()).orElseThrow().getPassword())).isTrue();
+    }
 }
+

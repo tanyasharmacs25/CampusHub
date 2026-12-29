@@ -10,6 +10,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Value;
 
 import javax.crypto.SecretKey;
+import javax.crypto.Mac;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.util.Base64;
 import java.util.Date;
 
 @Service
@@ -42,6 +47,7 @@ public class JwtService {
     public String generateToken(User user) {
         return Jwts.builder()
                 .subject(user.getEmail())
+                .claim("credentialVersion", credentialVersion(user))
                 .issuedAt(new Date())
                 .expiration(new Date(
                         System.currentTimeMillis() + expiration
@@ -58,7 +64,24 @@ public class JwtService {
         Claims claims = extractClaims(token);
 
         return claims.getSubject().equals(user.getEmail())
-                && claims.getExpiration().after(new Date());
+                && claims.getExpiration().after(new Date())
+                && claims.get("credentialVersion", String.class) != null
+                && MessageDigest.isEqual(
+                    claims.get("credentialVersion", String.class).getBytes(StandardCharsets.US_ASCII),
+                    credentialVersion(user).getBytes(StandardCharsets.US_ASCII));
+    }
+
+    // A keyed fingerprint avoids exposing the stored password hash in JWTs.
+    private String credentialVersion(User user) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(signingKey.getEncoded(), "HmacSHA256"));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(
+                    mac.doFinal(("campushub-token-version:" + user.getId() + ":" + user.getPassword())
+                            .getBytes(StandardCharsets.UTF_8)));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Cannot validate credential version", e);
+        }
     }
 
     private Claims extractClaims(String token) {
@@ -69,3 +92,4 @@ public class JwtService {
                 .getPayload();
     }
 }
+

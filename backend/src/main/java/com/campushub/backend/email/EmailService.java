@@ -77,6 +77,14 @@ public class EmailService {
 
     public record BrevoResponse(String messageId) {}
 
+    public void sendPasswordResetEmail(String to, String code) {
+        sendEmail(to, "CampusHub - Password reset",
+                "A password reset was requested for your CampusHub account.\n\n"
+                + "Copy this reset code into CampusHub:\n" + code
+                + "\n\nThe code expires in 10 minutes and can be used once. "
+                + "If you did not request it, ignore this email.");
+    }
+
     public void sendOtpEmail(String to, String otp) {
 
         String subject = "CampusHub - Email Verification";

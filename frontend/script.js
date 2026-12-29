@@ -65,6 +65,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const loginForm = $("loginForm");
     const registerForm = $("registerForm");
     const otpForm = $("otpForm");
+    const forgotForm = $("forgotForm");
+    const resetForm = $("resetForm");
+    let resetEmail = "";
     const otpCode = $("otpCode");
     const resendOtpBtn = $("resendOtpBtn");
     let pendingOtpEmail = "";
@@ -192,6 +195,11 @@ document.addEventListener("DOMContentLoaded", () => {
     function showAuthForm(register = false) {
 
         clearOtpState();
+        forgotForm.reset();
+        resetForm.reset();
+        forgotForm.hidden = true;
+        resetForm.hidden = true;
+        resetEmail = "";
         loginForm.hidden = register;
         registerForm.hidden = !register;
 
@@ -771,6 +779,84 @@ document.addEventListener("DOMContentLoaded", () => {
         "click",
         () => showAuthForm(false)
     );
+
+    // =========================================
+    // PASSWORD RECOVERY
+    // =========================================
+
+    function showForgot(email = "") {
+        showAuthForm(false);
+        loginForm.hidden = true;
+        forgotForm.hidden = false;
+        $("forgotEmail").value = email;
+        $("authHeading").textContent = "Forgot password?";
+        $("authDescription").textContent = "Request a reset code for your account.";
+        $("forgotEmail").focus();
+    }
+
+    $("showForgot").addEventListener("click", () => {
+        if (!authBusy) showForgot($("loginEmail").value.trim());
+    });
+    for (const id of ["forgotBack", "resetBack"]) {
+        $(id).addEventListener("click", () => {
+            if (!authBusy) showAuthForm(false);
+        });
+    }
+    $("resetResend").addEventListener("click", () => {
+        if (!authBusy) showForgot(resetEmail);
+    });
+    forgotForm.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (authBusy) return;
+        const email = $("forgotEmail").value.trim();
+        setAuthBusy(true, "Requesting a reset code…");
+        try {
+            await request("/auth/forgot-password", "POST", {email}, false);
+            resetEmail = email;
+            forgotForm.hidden = true;
+            resetForm.hidden = false;
+            $("authHeading").textContent = "Reset your password";
+            $("authDescription").textContent = "Enter the code and choose a new password.";
+            setAuthMessage("If an account exists and delivery is available, a code will be sent. Check your inbox and spam folder.");
+        } catch {
+            setAuthMessage("Unable to request a reset code. Try again later.", true);
+        } finally {
+            setAuthBusy(false);
+            if (!resetForm.hidden) $("resetCode").focus();
+        }
+    });
+    resetForm.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (authBusy || !resetEmail) return;
+        const password = $("resetPassword").value;
+        if (password !== $("resetConfirm").value || password.length < 8
+                || new TextEncoder().encode(password).length > 72) {
+            setAuthMessage("Passwords must match, contain at least 8 characters and no more than 72 UTF-8 bytes.", true);
+            return;
+        }
+        const code = $("resetCode").value.trim();
+        if (!/^[A-Za-z0-9_-]{32}$/.test(code)) {
+            setAuthMessage("Copy the full reset code from the email.", true);
+            return;
+        }
+        const email = resetEmail;
+        setAuthBusy(true, "Updating password…");
+        try {
+            await request("/auth/reset-password", "POST", {email, code, password}, false);
+            clearStoredSession();
+            showAuthForm(false);
+            $("loginEmail").value = email;
+            $("loginPassword").value = "";
+            setAuthMessage("Password updated. Sign in with your new password.");
+        } catch (error) {
+            setAuthMessage(error.status === 400 ? "Invalid or expired code. Request another code if needed."
+                : "Unable to confirm the password change. Try signing in or request another reset code.", true);
+        } finally {
+            $("resetPassword").value = "";
+            $("resetConfirm").value = "";
+            setAuthBusy(false);
+        }
+    });
 
     // =========================================
     // USER LOGIN
