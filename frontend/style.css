@@ -2947,3 +2947,99 @@ body.dark-theme .calendar-date-jump input { color-scheme: dark; }
 .task-cloud-toolbar .theme-toggle { flex-shrink: 0; font-size: 12px; min-height: 36px; padding: 8px 12px; }
 body.dark-theme .task-cloud-toolbar .storage-warning { color: #ffb884; }
 .task-cloud-toolbar .storage-warning { color: #a34c17; }
+
+/* Email verification — uses the same CampusHub light/dark theme. */
+.otp-form { gap: 12px; }
+.otp-recipient {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 13px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    margin-bottom: 5px;
+}
+.otp-mail-icon {
+    width: 42px;
+    height: 42px;
+    flex: 0 0 42px;
+    background: var(--primary);
+    color: #fff;
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+    font-size: 23px;
+}
+.otp-recipient > div:last-child { min-width: 0; }
+.otp-recipient small { display: block; font-size: 11px; }
+.otp-recipient strong { display: block; font-size: 13px; overflow-wrap: anywhere; }
+.auth-form .otp-code {
+    font: 600 26px/1.5 ui-monospace, Consolas, monospace;
+    letter-spacing: .32em;
+    padding: 14px 6px 14px calc(6px + .32em);
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+.otp-code::placeholder { color: var(--muted); opacity: .5; }
+.auth-form .otp-expiry { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.auth-form .otp-expiry.otp-expired { color: #b42318; }
+body.dark-theme .auth-form .otp-expiry.otp-expired { color: #ffb4ab; }
+.otp-form button:disabled { cursor: not-allowed; }
+.otp-form .otp-resend-line { margin-top: 3px; }
+.otp-back { text-align: center; font-size: 12px; }
+@media (max-width: 420px) {
+    .auth-form .otp-code { font-size: 23px; letter-spacing: .24em; }
+}
+
+/* Notification settings and accessible, silent in-workspace reminders. */
+.notification-trigger { min-height: 42px; flex-shrink: 0; }
+.notification-bell { font-size: 16px; line-height: 1; }
+.notification-dialog { width: min(510px, calc(100% - 28px)); }
+.notification-confirmation {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 13px;
+    display: grid;
+    gap: 10px;
+    background: var(--bg);
+}
+.notification-summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.notification-summary > div { min-width: 0; }
+.notification-summary strong { font-size: 13px; }
+#notificationEmail { overflow-wrap: anywhere; }
+.notification-status { font-size: 10px; font-weight: 700; padding: 5px 8px; border: 1px solid var(--border); border-radius: 20px; color: var(--muted); white-space: nowrap; }
+.notification-status.is-confirmed { color: #23804e; background: #e4f7eb; border-color: #c4ead4; }
+body.dark-theme .notification-status.is-confirmed { color: #a2e9bb; background: #1d4434; border-color: #2e634a; }
+#notificationVerifyArea, #notificationOtpArea { display: grid; gap: 8px; }
+.notification-code-row { display: flex; align-items: center; gap: 8px; }
+.notification-code-row input { font: 600 17px ui-monospace, Consolas, monospace; letter-spacing: .15em; text-align: center; }
+.notification-code-row button { flex-shrink: 0; }
+.notification-choice { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.notification-choice span { min-width: 0; display: grid; gap: 4px; }
+.notification-choice small { line-height: 1.4; font-weight: 400; }
+.notification-choice input { width: 19px; height: 19px; accent-color: var(--primary); flex: 0 0 19px; }
+.notification-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.notification-fields > div { display: grid; gap: 6px; min-width: 0; }
+.notification-message.notification-error { color: #b42318; }
+body.dark-theme .notification-message.notification-error { color: #ffb4ab; }
+.notification-dialog button:disabled { cursor: not-allowed; opacity: .55; box-shadow: none; transform: none; }
+.reminder-popups { position: fixed; z-index: 200; right: 22px; bottom: 22px; width: min(365px, calc(100% - 32px)); display: grid; gap: 10px; pointer-events: none; }
+.reminder-popup { pointer-events: auto; padding: 15px; border: 1px solid var(--border); border-left: 4px solid var(--primary); border-radius: 12px; background: var(--card); color: var(--text); box-shadow: 0 6px 30px #15122d35; display: grid; gap: 8px; overflow-wrap: anywhere; }
+.reminder-popup-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.reminder-popup-head strong { font-size: 14px; }
+.reminder-popup-head .dialog-close { width: 28px; height: 28px; font-size: 18px; }
+.reminder-popup p { color: var(--muted); font-size: 13px; }
+.reminder-popup .theme-toggle { justify-self: start; }
+@media (max-width: 1180px) { .notification-trigger-label { display: none; } }
+@media (max-width: 760px) { .reminder-popups { right: 12px; bottom: 92px; max-height: 60dvh; overflow-y: auto; } }
+@media (max-width: 420px) { .notification-fields { grid-template-columns: 1fr; } }
+
+/* Device-specific push controls */
+.push-device-panel { margin-top: 12px; }
+.push-device-panel .notification-summary { align-items: flex-start; }
+.push-device-panel .notification-summary p { margin-top: 5px; line-height: 1.45; }
+.push-device-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.push-device-actions button { white-space: normal; min-height: 40px; }
+.push-device-panel .notification-message { margin-top: 8px; min-height: 0; }
+.push-device-panel .notification-message:empty { display: none; }

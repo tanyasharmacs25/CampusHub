@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#7657e8">
     <title>CampusHub | Student Workspace</title>
-    <link rel="stylesheet" href="style.css?v=3.6">
+    <link rel="stylesheet" href="style.css?v=3.9">
 </head>
 <body>
 
@@ -94,7 +94,7 @@
                 <input id="registerEmail"
                        type="email"
                        autocomplete="username"
-                       maxlength="255"
+                       maxlength="254"
                        required>
 
                 <label for="registerPassword">Password</label>
@@ -123,6 +123,38 @@
                     </button>
                 </p>
 
+            </form>
+
+            <!-- EMAIL VERIFICATION FORM -->
+            <form id="otpForm" class="auth-form otp-form" hidden>
+                <div class="otp-recipient">
+                    <div class="otp-mail-icon" aria-hidden="true">&#9993;</div>
+                    <div>
+                        <small>Verification code sent to</small>
+                        <strong id="otpEmail"></strong>
+                    </div>
+                </div>
+
+                <label for="otpCode">6-digit verification code</label>
+                <input id="otpCode" class="otp-code" type="text"
+                       inputmode="numeric" autocomplete="one-time-code"
+                       maxlength="6" pattern="[0-9]{6}" required
+                       placeholder="000000" aria-describedby="otpExpiry">
+
+                <p id="otpExpiry" class="otp-expiry">Code expires in 05:00</p>
+
+                <button class="primary-btn" id="verifyOtpBtn" type="submit">
+                    Verify email
+                </button>
+                <p class="otp-resend-line">
+                    Didn't receive a code?
+                    <button class="auth-link" id="resendOtpBtn" type="button" disabled>
+                        Resend code (60s)
+                    </button>
+                </p>
+                <button class="auth-link otp-back" id="backToRegister" type="button">
+                    Change email / back to registration
+                </button>
             </form>
 
             <div id="authLoading" class="auth-loading" hidden>
@@ -253,6 +285,10 @@
                         <span class="search-icon" aria-hidden="true"></span>
                         <span class="search-label">Find a page</span>
                         <kbd aria-hidden="true">Ctrl K</kbd>
+                    </button>
+
+                    <button id="openNotifications" class="theme-toggle notification-trigger" type="button" aria-haspopup="dialog" aria-label="Notification settings" title="Notification settings">
+                        <span aria-hidden="true" class="notification-bell">&#128276;</span><span class="notification-trigger-label">Notifications</span>
                     </button>
 
                     <button id="themeToggle"
@@ -1192,6 +1228,73 @@
             <a href="#focus"><span aria-hidden="true">◷</span>Focus</a>
             <a href="#notes"><span aria-hidden="true">▤</span>Notes</a>
         </nav>
+        <section id="reminderPopups" class="reminder-popups" aria-live="polite" aria-label="Upcoming reminders"></section>
+
+        <dialog id="notificationDialog" class="pdf-dialog notification-dialog" aria-labelledby="notificationHeading">
+            <form id="notificationForm">
+                <div class="pdf-heading">
+                    <h2 id="notificationHeading">Notifications</h2>
+                    <button id="closeNotifications" class="dialog-close" type="button" aria-label="Close notification settings">×</button>
+                </div>
+                <p>Choose when CampusHub reminds you about tasks and study sessions.</p>
+                <div class="notification-confirmation">
+                    <div class="notification-summary">
+                        <div>
+                            <strong>Email confirmation</strong>
+                            <p id="notificationEmail"></p>
+                        </div>
+                        <span id="notificationVerifiedBadge" class="notification-status">Not confirmed</span>
+                    </div>
+                    <div id="notificationVerifyArea">
+                        <p>Confirm your account email once before turning on email reminders.</p>
+                        <button id="sendNotificationOtp" class="theme-toggle" type="button">Send confirmation code</button>
+                        <div id="notificationOtpArea" hidden>
+                            <label for="notificationOtp">Six-digit code</label>
+                            <div class="notification-code-row">
+                                <input id="notificationOtp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000">
+                                <button id="verifyNotificationOtp" class="primary-btn" type="button">Verify</button>
+                            </div>
+                            <p id="notificationOtpTimer"></p>
+                        </div>
+                    </div>
+                </div>
+                <label class="notification-choice">
+                    <span><strong>Task email reminders</strong><small>On the task deadline date</small></span>
+                    <input id="taskEmailEnabled" type="checkbox" disabled>
+                </label>
+                <label class="notification-choice">
+                    <span><strong>Study email reminders</strong><small>Before a scheduled study session</small></span>
+                    <input id="studyEmailEnabled" type="checkbox" disabled>
+                </label>
+                <div class="notification-fields">
+                    <div><label for="taskReminderTime">Task reminder time</label><input id="taskReminderTime" type="time" value="09:00" required></div>
+                    <div><label for="studyLeadMinutes">Study reminder (minutes before)</label><input id="studyLeadMinutes" type="number" min="5" max="120" step="1" value="15" required></div>
+                </div>
+                <label for="notificationTimeZone">Time zone</label>
+                <input id="notificationTimeZone" type="text" list="notificationZones" value="Asia/Kolkata" maxlength="64" required autocomplete="off">
+                <datalist id="notificationZones"><option value="Asia/Kolkata"><option value="UTC"><option value="Asia/Dubai"><option value="Asia/Singapore"><option value="Europe/London"><option value="America/New_York"><option value="America/Los_Angeles"></datalist>
+                <label class="notification-choice">
+                    <span><strong>On-screen reminders</strong><small>Silent pop-ups while this workspace is visible. Saved on this browser.</small></span>
+                    <input id="screenReminderEnabled" type="checkbox" checked>
+                </label>
+                <section class="notification-confirmation push-device-panel" aria-labelledby="pushDeviceHeading">
+                    <div class="notification-summary">
+                        <div>
+                            <strong id="pushDeviceHeading">Browser push reminders</strong>
+                            <p>Silent device notifications for tasks and study sessions, even when this tab is closed.</p>
+                        </div>
+                        <span id="pushDeviceBadge" class="notification-status">Not checked</span>
+                    </div>
+                    <div class="push-device-actions">
+                        <button id="enableBrowserPush" type="button" class="primary-btn" disabled>Enable on this browser</button>
+                        <button id="disableBrowserPush" type="button" class="theme-toggle" disabled>Disable</button>
+                    </div>
+                    <p id="pushDeviceMessage" class="notification-message" role="status" aria-live="polite"></p>
+                </section>
+                <p id="notificationMessage" class="notification-message" role="status" aria-live="polite"></p>
+                <div class="pdf-actions"><button id="reloadNotificationPrefs" type="button" class="theme-toggle">Reload settings</button><button id="saveNotificationPrefs" type="submit" class="primary-btn" disabled>Save settings</button></div>
+            </form>
+        </dialog>
         <dialog id="pageSearchDialog" class="page-search-dialog" aria-labelledby="pageSearchHeading">
             <div class="pdf-heading">
                 <h2 id="pageSearchHeading">Go to a page</h2>
@@ -1272,7 +1375,7 @@
 
     </div>
 
-    <script src="script.js?v=3.6"></script>
+    <script src="script.js?v=3.9"></script>
 
 </body>
 </html>

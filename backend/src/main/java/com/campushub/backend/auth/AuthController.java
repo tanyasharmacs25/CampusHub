@@ -1,4 +1,3 @@
-
 package com.campushub.backend.auth;
 
 import com.campushub.backend.user.User;
@@ -11,26 +10,64 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/auth")
-@CrossOrigin(origins = "*")
 public class AuthController {
 
     private final AuthService authService;
     private final JwtService jwtService;
+    private final EmailOtpService emailOtpService;
 
-    public AuthController(AuthService authService,
-                          JwtService jwtService) {
+    public AuthController(
+            AuthService authService,
+            JwtService jwtService,
+            EmailOtpService emailOtpService) {
+
         this.authService = authService;
         this.jwtService = jwtService;
+        this.emailOtpService = emailOtpService;
     }
 
     @PostMapping("/register")
-    public ResponseEntity<User> register(
+    public ResponseEntity<Map<String, Object>> register(
             @Valid @RequestBody RegisterRequest request) {
 
-        User user = authService.register(request);
+        emailOtpService.startRegistration(request);
+
+        return ResponseEntity.ok(Map.of(
+                "message", "OTP sent to your email",
+                "email", request.getEmail().trim(),
+                "requiresVerification", true,
+                "expiresIn", 300,
+                "resendAfter", 60
+        ));
+    }
+
+    @PostMapping("/verify-otp")
+    public ResponseEntity<Map<String, Object>> verifyOtp(
+            @Valid @RequestBody VerifyOtpRequest request) {
+
+        User user = emailOtpService.verifyOtp(request);
 
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(user);
+                .body(Map.of(
+                    "message", "Email verified successfully",
+                    "id", user.getId(),
+                    "name", user.getName(),
+                    "email", user.getEmail(),
+                    "verified", true
+                ));
+    }
+
+    @PostMapping("/resend-otp")
+    public ResponseEntity<Map<String, Object>> resendOtp(
+            @Valid @RequestBody ResendOtpRequest request) {
+
+        emailOtpService.resendOtp(request);
+
+        return ResponseEntity.ok(Map.of(
+                "message", "New OTP sent successfully",
+                "expiresIn", 300,
+                "resendAfter", 60
+        ));
     }
 
     @PostMapping("/login")

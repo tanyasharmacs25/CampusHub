@@ -58,6 +58,8 @@ public class SecurityConfig {
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/auth/register",
+                                "/api/auth/verify-otp",
+                                "/api/auth/resend-otp",
                                 "/api/auth/login").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(exception ->

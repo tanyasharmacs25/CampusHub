@@ -64,6 +64,14 @@ document.addEventListener("DOMContentLoaded", () => {
     const authScreen = $("authScreen");
     const loginForm = $("loginForm");
     const registerForm = $("registerForm");
+    const otpForm = $("otpForm");
+    const otpCode = $("otpCode");
+    const resendOtpBtn = $("resendOtpBtn");
+    let pendingOtpEmail = "";
+    let otpExpiresAt = 0;
+    let otpResendAt = 0;
+    let otpTimer = null;
+    let otpAttemptsBlocked = false;
     const authMessage = $("authMessage");
 
     let currentUser = null;
@@ -137,10 +145,12 @@ document.addEventListener("DOMContentLoaded", () => {
         $("profileAvatar").textContent = currentUser.name.trim().charAt(0).toUpperCase() || "S";
         loginForm.reset();
         registerForm.reset();
+        clearOtpState();
         authScreen.hidden = true;
         workspace.hidden = false;
         workspace.inert = false;
         loadFocusState();
+        startNotificationReminders();
         navigateTo(routeFromHash(), false);
         updateNoteWordCount();
         clearTimeout(sessionTimer);
@@ -181,6 +191,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function showAuthForm(register = false) {
 
+        clearOtpState();
         loginForm.hidden = register;
         registerForm.hidden = !register;
 
@@ -195,6 +206,62 @@ document.addEventListener("DOMContentLoaded", () => {
         setPasswordVisibility("loginPassword", "loginPasswordToggle", false);
         setPasswordVisibility("registerPassword", "registerPasswordToggle", false);
         setAuthMessage("");
+    }
+
+    function clearOtpState() {
+        clearInterval(otpTimer);
+        otpTimer = null;
+        pendingOtpEmail = "";
+        otpExpiresAt = 0;
+        otpResendAt = 0;
+        otpAttemptsBlocked = false;
+        otpForm.reset();
+        otpForm.hidden = true;
+        $("otpEmail").textContent = "";
+    }
+
+    function updateOtpCountdown() {
+        if (otpForm.hidden || !pendingOtpEmail) return;
+
+        const remaining = Math.max(0, Math.ceil((otpExpiresAt - Date.now()) / 1000));
+        const cooldown = Math.max(0, Math.ceil((otpResendAt - Date.now()) / 1000));
+        const time = String(Math.floor(remaining / 60)).padStart(2, "0") +
+            ":" + String(remaining % 60).padStart(2, "0");
+
+        $("otpExpiry").textContent = otpAttemptsBlocked
+            ? "Request a new code to continue."
+            : remaining > 0 ? "Code expires in " + time : "Code expired. Request a new code.";
+        $("otpExpiry").classList.toggle("otp-expired", otpAttemptsBlocked || remaining === 0);
+        $("verifyOtpBtn").disabled = authBusy || remaining === 0 ||
+            otpAttemptsBlocked || !/^[0-9]{6}$/.test(otpCode.value);
+        otpCode.disabled = authBusy || remaining === 0 || otpAttemptsBlocked;
+        resendOtpBtn.disabled = authBusy || cooldown > 0;
+        resendOtpBtn.textContent = cooldown > 0 ? "Resend code (" + cooldown + "s)" : "Resend code";
+    }
+
+    function startOtpCountdown(data) {
+        // Server response uses seconds. Deadlines remain correct if a tab sleeps.
+        const expiry = Number(data.expiresIn);
+        const cooldown = Number(data.resendAfter);
+        const now = Date.now();
+        otpExpiresAt = now + (Number.isFinite(expiry) && expiry > 0 ? expiry : 300) * 1000;
+        otpResendAt = now + (Number.isFinite(cooldown) && cooldown >= 0 ? cooldown : 60) * 1000;
+        otpAttemptsBlocked = false;
+        clearInterval(otpTimer);
+        otpTimer = setInterval(updateOtpCountdown, 250);
+        updateOtpCountdown();
+    }
+
+    function showOtpForm(email, data) {
+        clearOtpState();
+        pendingOtpEmail = email;
+        loginForm.hidden = true;
+        registerForm.hidden = true;
+        otpForm.hidden = false;
+        $("authHeading").textContent = "Verify your email";
+        $("authDescription").textContent = "Enter the code to finish creating your CampusHub account.";
+        $("otpEmail").textContent = email;
+        startOtpCountdown(data);
     }
 
     function setPasswordVisibility(inputId, toggleId, visible) {
@@ -229,6 +296,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (authBusy && !ending) $("slowConnectionHint").hidden = false;
             }, 10000);
         }
+        updateOtpCountdown();
     }
 
     // Only show a workspace loading indicator for non-instant mutations.
@@ -257,6 +325,7 @@ document.addEventListener("DOMContentLoaded", () => {
         ending = true;
         clearFocusMemory();
         clearCalendarMemory();
+        stopNotificationReminders();
         setWorkspaceBusy(false);
         clearTimeout(authSlowTimer);
         clearStoredSession();
@@ -772,46 +841,130 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
-        setAuthBusy(true, "Creating your account…");
-
-        setAuthMessage("Please wait while your account is created.");
+        setAuthBusy(true, "Sending verification code…");
+        setAuthMessage("Check your email after the request completes.");
 
         try {
-
-            await request(
+            const data = await request(
                 "/auth/register",
                 "POST",
                 { name, email, password },
                 false
             );
 
+            if (!data || data.requiresVerification !== true) {
+                throw new Error("OTP_API_NOT_READY");
+            }
+
             registerForm.reset();
-
-            showAuthForm(false);
-
-            $("loginEmail").value = email;
-
-            setAuthMessage(
-                "Account created. Sign in to continue."
-            );
-
-            setAuthBusy(false);
-
-            $("loginPassword").focus();
-
+            showOtpForm(email, data);
+            setAuthMessage("Code sent. Check your inbox or spam folder.");
         } catch (error) {
-
             setAuthMessage(
-                error.status === 409
-                    ? "An account with this email already exists."
-                    : "Registration failed. Check your details and backend connection.",
+                error.status === 409 ? "An account with this email already exists."
+                    : error.status === 429 ? "A code was requested recently. Wait at least 60 seconds and try registration again."
+                    : error.status === 400 ? "Check your name, email and password, then try again."
+                    : error.message === "OTP_API_NOT_READY" ? "The backend did not return an OTP registration response. Update the backend before registering again."
+                    : "Unable to request a verification code. Check your connection and try again.",
                 true
             );
-
         } finally {
-
+            // Never keep the submitted password in the form after completion.
+            $("registerPassword").value = "";
             setAuthBusy(false);
+            if (!otpForm.hidden) otpCode.focus();
         }
+    });
+
+    // =========================================
+    // EMAIL OTP VERIFICATION
+    // =========================================
+
+    otpCode.addEventListener("input", () => {
+        otpCode.value = otpCode.value.replace(/[^0-9]/g, "").slice(0, 6);
+        updateOtpCountdown();
+    });
+
+    otpForm.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (authBusy || !pendingOtpEmail || otpAttemptsBlocked || Date.now() >= otpExpiresAt) return;
+
+        const otp = otpCode.value.trim();
+        if (!/^[0-9]{6}$/.test(otp)) {
+            setAuthMessage("Enter the six-digit code from your email.", true);
+            return;
+        }
+
+        setAuthBusy(true, "Verifying your email…");
+        setAuthMessage("Checking your verification code.");
+        const email = pendingOtpEmail;
+        let verified = false;
+
+        try {
+            const data = await request(
+                "/auth/verify-otp", "POST", { email, otp }, false
+            );
+            if (!data || data.verified !== true) {
+                throw new Error("Invalid verification response.");
+            }
+            verified = true;
+            showAuthForm(false);
+            $("loginEmail").value = email;
+            $("loginPassword").value = "";
+            setAuthMessage("Email verified successfully. Sign in to continue.");
+        } catch (error) {
+            if (error.status === 429) otpAttemptsBlocked = true;
+            setAuthMessage(
+                error.status === 400 ? "Invalid or expired code. Check the latest email or request a new code."
+                    : error.status === 429 ? "Too many attempts. Request a new code when available."
+                    : error.status === 404 ? "No pending registration found. Return to registration or try signing in if already verified."
+                    : error.status === 409 ? "This account is already registered. Return to sign in."
+                    : "Verification could not be confirmed. Check your connection and try again.",
+                true
+            );
+        } finally {
+            otpCode.value = "";
+            setAuthBusy(false);
+            if (verified) $("loginPassword").focus();
+            else if (!otpCode.disabled && !otpForm.hidden) otpCode.focus();
+        }
+    });
+
+    resendOtpBtn.addEventListener("click", async () => {
+        if (authBusy || !pendingOtpEmail || Date.now() < otpResendAt) return;
+        setAuthBusy(true, "Sending a new code…");
+        setAuthMessage("Requesting another verification code.");
+        try {
+            const data = await request(
+                "/auth/resend-otp", "POST", { email: pendingOtpEmail }, false
+            );
+            if (!data || typeof data.expiresIn !== "number" || typeof data.resendAfter !== "number") {
+                throw new Error("Invalid resend response.");
+            }
+            otpCode.value = "";
+            startOtpCountdown(data);
+            setAuthMessage("New code sent. Use the latest email.");
+        } catch (error) {
+            if (error.status === 429) otpResendAt = Date.now() + 60000;
+            setAuthMessage(
+                error.status === 429 ? "Please wait 60 seconds before requesting another code."
+                    : error.status === 404 ? "No pending registration found. Return to registration."
+                    : error.status === 409 ? "This account is already registered. Return to sign in."
+                    : "Unable to resend the code. Check your connection and try again.",
+                true
+            );
+        } finally {
+            setAuthBusy(false);
+            if (!otpCode.disabled) otpCode.focus();
+        }
+    });
+
+    $("backToRegister").addEventListener("click", () => {
+        if (authBusy) return;
+        const email = pendingOtpEmail;
+        showAuthForm(true);
+        $("registerEmail").value = email;
+        $("registerName").focus();
     });
 
     // =========================================
@@ -821,6 +974,10 @@ document.addEventListener("DOMContentLoaded", () => {
     $("logoutBtn").addEventListener("click", async () => {
 
         if (mutationBusy || ending) return;
+        if (pushBusy) {
+            showToast("Wait for the browser notification settings to finish updating.", "info");
+            return;
+        }
 
         mutationBusy = true;
         setWorkspaceBusy(true, "Signing out…");
@@ -852,7 +1009,20 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
-        endSession("You have signed out.");
+        // Explicit sign-out removes this account's subscription from this browser.
+        // Closing or refreshing a tab does not unsubscribe background reminders.
+        const ctx = pushContext();
+        let pushResult = { safe: true };
+        if (ctx) {
+            try { pushResult = await removeCurrentBrowserPush(ctx); }
+            catch { pushResult = { safe: false }; }
+        }
+        if (!pushResult.safe && !confirm("CampusHub could not confirm browser push was disabled. You can block this site's notifications in browser settings. Sign out anyway?")) {
+            mutationBusy = false;
+            setWorkspaceBusy(false);
+            return;
+        }
+        endSession(pushResult.safe ? "You have signed out." : "You have signed out. Check browser notification permissions to stop any remaining push notifications.");
     });
 
     // Warn before closing with unsaved changes.
@@ -932,6 +1102,656 @@ document.addEventListener("DOMContentLoaded", () => {
                 setWorkspaceBusy(false);
             }
         };
+    }
+
+    // =========================================
+    // NOTIFICATION PREFERENCES AND SILENT REMINDERS
+    // =========================================
+
+    const notificationDialog = $("notificationDialog");
+    const notificationForm = $("notificationForm");
+    const notificationPopups = $("reminderPopups");
+    let notificationPrefs = null;
+    let notificationBusy = false;
+    let notificationScreenEnabled = true;
+    let notificationCheckTimer = null;
+    let notificationOtpDeadline = 0;
+    let notificationResendDeadline = 0;
+    let notificationSeen = {};
+
+    const notificationControls = ["taskReminderTime", "studyLeadMinutes", "notificationTimeZone", "saveNotificationPrefs"];
+
+    // ===== Browser push (per device, independent of email settings) =====
+    const pushScope = new URL("./", document.baseURI);
+    const pushWorkerUrl = new URL("campushub-sw.js", pushScope);
+    let pushBusy = false;
+    let pushView = { label: "Not checked", message: "", enable: false, disable: false, active: false };
+
+    function pushSupported() {
+        return window.isSecureContext && "serviceWorker" in navigator &&
+            "PushManager" in window && "Notification" in window && !!window.crypto?.subtle;
+    }
+
+    function pushContext() {
+        return currentUser && token ? {
+            token,
+            userId: String(currentUser.id),
+            storageKey: "campushub_push_device:" + API + ":" + pushScope.href + ":" + currentUser.id
+        } : null;
+    }
+
+    function samePushSession(ctx) {
+        return !ending && token === ctx.token && String(currentUser?.id) === ctx.userId;
+    }
+
+    function savedPushId(ctx) {
+        try {
+            const id = localStorage.getItem(ctx.storageKey);
+            return /^[A-Za-z0-9_-]{43}$/.test(id || "") ? id : null;
+        } catch { return null; }
+    }
+
+    function rememberPushId(ctx, id) {
+        try {
+            if (id) localStorage.setItem(ctx.storageKey, id);
+            else localStorage.removeItem(ctx.storageKey);
+        } catch {}
+    }
+
+    function pushError(message) {
+        const error = new Error(message);
+        error.userMessage = message;
+        return error;
+    }
+
+    function pushErrorText(error) {
+        if (error.userMessage) return error.userMessage;
+        if (error.status === 503) return "Browser push is not configured on the backend. Start it with the VAPID keys.";
+        if (error.status === 429) return "Device limit reached (five browsers). Disable push on an unused browser first.";
+        if (error.status === 400) return "This browser push provider or its subscription is not supported. Try Chrome or Firefox.";
+        if (error.status === 409) return "This subscription belongs to another account. Disable it in that account, then try again.";
+        if (error.status === 401 || error.status === 403) return "Your session is no longer authorized. Sign in again and retry.";
+        if (error.status === 404) return "Push API not found. Start the latest CampusHub backend.";
+        if (error.name === "NotAllowedError") return "Browser notification permission was not granted.";
+        return "Unable to update browser push. Check the backend, browser permissions and connection, then retry.";
+    }
+
+    function renderPushView() {
+        $("pushDeviceBadge").textContent = pushBusy ? "Working…" : pushView.label;
+        $("pushDeviceBadge").classList.toggle("is-confirmed", !pushBusy && pushView.active === true);
+        $("pushDeviceMessage").textContent = pushView.message;
+        $("pushDeviceMessage").classList.toggle("notification-error", !!pushView.error);
+        $("enableBrowserPush").disabled = pushBusy || !pushView.enable || !currentUser || ending;
+        $("disableBrowserPush").disabled = pushBusy || !pushView.disable || !currentUser || ending;
+    }
+
+    function setPushView(label, message, enable = false, disable = false, active = false, error = false) {
+        pushView = { label, message, enable, disable, active, error };
+        renderPushView();
+    }
+
+    async function pushRequest(ctx, path, method = "GET", body = null) {
+        const abort = new AbortController();
+        const timer = setTimeout(() => abort.abort(), 15000);
+        try {
+            const response = await fetch(API + "/notifications/push" + path, {
+                method,
+                credentials: "omit",
+                cache: "no-store",
+                headers: { Accept: "application/json", Authorization: "Bearer " + ctx.token,
+                    ...(body !== null ? { "Content-Type": "application/json" } : {}) },
+                ...(body !== null ? { body: JSON.stringify(body) } : {}),
+                signal: abort.signal
+            });
+            if (!response.ok) {
+                const error = new Error("Push API HTTP " + response.status);
+                error.status = response.status;
+                throw error;
+            }
+            return response.status === 204 ? null : await response.json();
+        } finally { clearTimeout(timer); }
+    }
+
+    function bytesToBase64Url(value) {
+        return btoa(String.fromCharCode(...new Uint8Array(value)))
+            .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+
+    function decodeVapidKey(value) {
+        if (typeof value !== "string" || !/^[A-Za-z0-9_-]{87}$/.test(value)) {
+            throw pushError("The backend returned an invalid public VAPID key.");
+        }
+        const decoded = atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=");
+        const bytes = Uint8Array.from(decoded, char => char.charCodeAt(0));
+        if (bytes.length !== 65 || bytes[0] !== 4) throw pushError("The backend returned an invalid public VAPID key.");
+        return bytes;
+    }
+
+    async function endpointId(subscription) {
+        return bytesToBase64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(subscription.endpoint)));
+    }
+
+    async function getPushRegistration(create = false) {
+        if (!pushSupported()) return null;
+        let reg = await navigator.serviceWorker.getRegistration(pushScope.href);
+        if (reg && reg.scope !== pushScope.href) reg = null;
+        if (reg) {
+            const workers = [reg.active, reg.waiting, reg.installing].filter(Boolean);
+            if (workers.some(worker => worker.scriptURL !== pushWorkerUrl.href)) {
+                throw pushError("Another service worker manages this website. Use a separate CampusHub web address.");
+            }
+        }
+        if (!reg && !create) return null;
+        if (!reg) reg = await navigator.serviceWorker.register(pushWorkerUrl.href, { scope: pushScope.href });
+        const deadline = Date.now() + 10000;
+        while (reg.active?.state !== "activated" && Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        if (reg.active?.state !== "activated" || reg.active.scriptURL !== pushWorkerUrl.href) {
+            throw pushError("The CampusHub service worker could not start. Reload the page and retry.");
+        }
+        return reg;
+    }
+
+    async function serverPushActive(ctx, id) {
+        const response = await pushRequest(ctx, "/subscriptions/" + encodeURIComponent(id));
+        if (typeof response?.active !== "boolean") throw pushError("Unexpected push status response. Update the backend.");
+        return response.active;
+    }
+
+    async function unsubscribeHere(reg, subscription) {
+        await subscription.unsubscribe();
+        const remaining = await reg.pushManager.getSubscription();
+        if (remaining && remaining.endpoint === subscription.endpoint) {
+            throw pushError("The browser did not remove its subscription. Try again or block notifications in browser settings.");
+        }
+    }
+
+    async function refreshBrowserPush() {
+        const ctx = pushContext();
+        if (!ctx || ending || pushBusy) return;
+        const marker = savedPushId(ctx);
+        if (!pushSupported()) {
+            setPushView("Unavailable", "Open CampusHub through HTTPS or localhost in a supported browser, such as Chrome or Firefox.", false, !!marker);
+            return;
+        }
+        pushBusy = true;
+        setPushView("Checking", "Checking this browser…");
+        try {
+            const reg = await getPushRegistration(true);
+            const sub = await reg.pushManager.getSubscription();
+            const id = sub ? await endpointId(sub) : null;
+            const active = id ? await serverPushActive(ctx, id) : false;
+            if (!samePushSession(ctx)) return;
+            if (active) rememberPushId(ctx, id);
+            if (Notification.permission === "denied") {
+                setPushView("Blocked", "Allow notifications in your browser site settings, then reload settings.", false, !!marker || active);
+            } else if (active && Notification.permission === "granted") {
+                setPushView("Enabled", "Push registered on this browser. Delivery requires the backend to be running with the push scheduler enabled.", false, true, true);
+            } else {
+                setPushView("Off", sub && id !== marker
+                    ? "A browser subscription already exists. Enabling push may replace it."
+                    : "Enable browser push to receive silent reminders on this device.", true, !!marker || active);
+            }
+        } catch (error) {
+            if (samePushSession(ctx)) setPushView("Check failed", pushErrorText(error), Notification.permission !== "denied", !!marker, false, true);
+        } finally {
+            pushBusy = false;
+            renderPushView();
+        }
+    }
+
+    $("enableBrowserPush").addEventListener("click", async () => {
+        const ctx = pushContext();
+        if (!ctx || ending || pushBusy || !pushSupported() || mutationBusy) return;
+        pushBusy = true;
+        setPushView("Enabling", "Requesting notification permission…");
+        let reg = null;
+        let newSub = null;
+        let newId = null;
+        try {
+            // Must occur directly in a user gesture, not automatically on page load.
+            const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+            if (permission !== "granted") throw pushError("Permission was not granted. You can enable notifications in browser site settings.");
+            if (!samePushSession(ctx)) return;
+            const data = await pushRequest(ctx, "/public-key");
+            const applicationServerKey = decodeVapidKey(data?.publicKey);
+            reg = await getPushRegistration(true);
+            let sub = await reg.pushManager.getSubscription();
+            let marker = savedPushId(ctx);
+            if (sub) {
+                const id = await endpointId(sub);
+                const owned = await serverPushActive(ctx, id);
+                const sameKey = sub.options.applicationServerKey &&
+                    bytesToBase64Url(sub.options.applicationServerKey) === data.publicKey;
+                if (!owned && id !== marker) {
+                    if (!confirm("A browser push subscription already exists. Replace it with push for your current CampusHub account on this browser?")) {
+                        setPushView("Off", "Existing browser subscription left unchanged.", true, !!marker);
+                        return;
+                    }
+                    await unsubscribeHere(reg, sub);
+                    sub = null;
+                } else if (!sameKey) {
+                    // A changed VAPID public key requires a new browser subscription.
+                    if (owned) await pushRequest(ctx, "/subscriptions/" + encodeURIComponent(id), "DELETE");
+                    await unsubscribeHere(reg, sub);
+                    if (marker === id) rememberPushId(ctx, null);
+                    sub = null;
+                }
+            }
+            const existingId = sub ? await endpointId(sub) : null;
+            marker = savedPushId(ctx);
+            if (marker && marker !== existingId) {
+                await pushRequest(ctx, "/subscriptions/" + encodeURIComponent(marker), "DELETE");
+                rememberPushId(ctx, null);
+            }
+            if (!samePushSession(ctx)) return;
+            if (!sub) {
+                sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+                newSub = sub;
+                newId = await endpointId(sub);
+            }
+            const id = await endpointId(sub);
+            const p256dh = sub.getKey("p256dh");
+            const auth = sub.getKey("auth");
+            if (!p256dh || !auth) throw pushError("The browser did not provide subscription encryption keys.");
+            if (!samePushSession(ctx)) throw pushError("Your session changed. Sign in and retry.");
+            const result = await pushRequest(ctx, "/subscriptions", "POST", {
+                endpoint: sub.endpoint, p256dh: bytesToBase64Url(p256dh), auth: bytesToBase64Url(auth)
+            });
+            if (result?.active !== true || result.id !== id) throw pushError("The backend did not confirm this device registration.");
+            if (!samePushSession(ctx)) throw pushError("Your session changed. Sign in and retry.");
+            rememberPushId(ctx, id);
+            setPushView("Enabled", "Push registered on this browser. It uses your saved task time, study lead time and time zone.", false, true, true);
+            newSub = null;
+        } catch (error) {
+            // Roll back a new local subscription if server registration fails.
+            if (newSub && reg) {
+                try { await unsubscribeHere(reg, newSub); } catch {}
+                if (newId) {
+                    try { await pushRequest(ctx, "/subscriptions/" + encodeURIComponent(newId), "DELETE"); } catch {}
+                }
+            }
+            if (samePushSession(ctx)) setPushView("Not confirmed", pushErrorText(error), Notification.permission !== "denied", !!savedPushId(ctx), false, true);
+        } finally {
+            pushBusy = false;
+            renderPushView();
+        }
+    });
+
+    async function removeCurrentBrowserPush(ctx) {
+        const marker = savedPushId(ctx);
+        const ids = new Set(marker ? [marker] : []);
+        let reg = null, sub = null, id = null;
+        let ownSubscription = false, unknown = false;
+        try {
+            reg = await getPushRegistration(false);
+            sub = reg ? await reg.pushManager.getSubscription() : null;
+            if (sub) {
+                id = await endpointId(sub);
+                ownSubscription = marker === id || await serverPushActive(ctx, id);
+                if (ownSubscription) ids.add(id);
+            }
+        } catch { unknown = true; }
+        const deleted = new Set();
+        for (const knownId of ids) {
+            try {
+                await pushRequest(ctx, "/subscriptions/" + encodeURIComponent(knownId), "DELETE");
+                deleted.add(knownId);
+            } catch {}
+        }
+        if (marker && deleted.has(marker)) rememberPushId(ctx, null);
+        let browserRemoved = false;
+        if (ownSubscription && sub && reg) {
+            try {
+                await unsubscribeHere(reg, sub);
+                browserRemoved = true;
+            } catch {}
+            // Dismiss any previously displayed CampusHub notifications for this device.
+            try { for (const notification of await reg.getNotifications()) notification.close(); } catch {}
+        }
+        const safe = !unknown && (!ownSubscription || browserRemoved || deleted.has(id));
+        if (safe && marker && !deleted.has(marker) && (browserRemoved || !sub || marker !== id)) {
+            // Keep the ID so the stale backend row can be cleaned during a future enable.
+            return { safe: true, message: "Push stopped on this browser. The backend record could not be removed; it may expire later." };
+        }
+        return { safe, message: safe ? "Browser push disabled for this account." :
+            "Could not confirm push was disabled. Retry or block CampusHub notifications in browser site settings." };
+    }
+
+    $("disableBrowserPush").addEventListener("click", async () => {
+        const ctx = pushContext();
+        if (!ctx || ending || pushBusy || mutationBusy) return;
+        pushBusy = true;
+        setPushView("Disabling", "Removing this device subscription…");
+        try {
+            const result = await removeCurrentBrowserPush(ctx);
+            if (samePushSession(ctx)) setPushView(result.safe ? "Off" : "Check failed", result.message,
+                pushSupported() && Notification.permission !== "denied", !result.safe || !!savedPushId(ctx), false, !result.safe);
+        } finally {
+            pushBusy = false;
+            renderPushView();
+        }
+    });
+
+    function notificationStorageKey(suffix) {
+        return "campushub_notifications:" + API + ":" + currentUser.id + ":" + suffix;
+    }
+
+    function notificationMessage(message, error = false) {
+        $("notificationMessage").textContent = message;
+        $("notificationMessage").classList.toggle("notification-error", error);
+    }
+
+    function validNotificationZone(zone) {
+        if (typeof zone !== "string" || zone.length > 64 || !zone.trim()) return false;
+        try { new Intl.DateTimeFormat("en-US", { timeZone: zone }).format(); return true; }
+        catch { return false; }
+    }
+
+    function readNotificationPrefs(data) {
+        if (!data || typeof data.taskEmailEnabled !== "boolean" ||
+            typeof data.studyEmailEnabled !== "boolean" || typeof data.emailVerified !== "boolean" ||
+            !validNotificationZone(data.timeZone) || typeof data.taskReminderTime !== "string" ||
+            !/^([01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?$/.test(data.taskReminderTime) ||
+            !Number.isInteger(data.studyLeadMinutes) || data.studyLeadMinutes < 5 || data.studyLeadMinutes > 120) {
+            throw new Error("Invalid notification settings.");
+        }
+        return { ...data, taskReminderTime: data.taskReminderTime.slice(0, 5) };
+    }
+
+    function renderNotificationPrefs() {
+        $("notificationEmail").textContent = currentUser?.email || "";
+        $("screenReminderEnabled").checked = notificationScreenEnabled;
+        const verified = notificationPrefs?.emailVerified === true;
+        $("notificationVerifiedBadge").textContent = !notificationPrefs ? "Not loaded" : verified ? "Confirmed" : "Not confirmed";
+        $("notificationVerifiedBadge").classList.toggle("is-confirmed", verified);
+        $("notificationVerifyArea").hidden = !notificationPrefs || verified;
+        if (notificationPrefs) {
+            $("taskEmailEnabled").checked = notificationPrefs.taskEmailEnabled;
+            $("studyEmailEnabled").checked = notificationPrefs.studyEmailEnabled;
+            $("taskReminderTime").value = notificationPrefs.taskReminderTime;
+            $("studyLeadMinutes").value = notificationPrefs.studyLeadMinutes;
+            $("notificationTimeZone").value = notificationPrefs.timeZone;
+        }
+        updateNotificationControls();
+    }
+
+    function updateNotificationControls() {
+        const ready = !!notificationPrefs && !notificationBusy;
+        const verified = notificationPrefs?.emailVerified === true;
+        const cooldown = Math.max(0, Math.ceil((notificationResendDeadline - Date.now()) / 1000));
+        const remaining = Math.max(0, Math.ceil((notificationOtpDeadline - Date.now()) / 1000));
+        notificationControls.forEach(id => $(id).disabled = !ready);
+        $("taskEmailEnabled").disabled = !ready || !verified;
+        $("studyEmailEnabled").disabled = !ready || !verified;
+        $("reloadNotificationPrefs").disabled = notificationBusy;
+        $("sendNotificationOtp").disabled = !ready || verified || cooldown > 0;
+        $("sendNotificationOtp").textContent = cooldown > 0 ? "Resend code (" + cooldown + "s)" :
+            notificationOtpDeadline ? "Resend confirmation code" : "Send confirmation code";
+        $("notificationOtpArea").hidden = !notificationOtpDeadline || verified;
+        $("notificationOtp").disabled = !ready || verified || remaining === 0;
+        $("verifyNotificationOtp").disabled = !ready || verified || remaining === 0 ||
+            !/^[0-9]{6}$/.test($("notificationOtp").value);
+        $("notificationOtpTimer").textContent = remaining > 0
+            ? "Code expires in " + String(Math.floor(remaining / 60)).padStart(2, "0") + ":" + String(remaining % 60).padStart(2, "0")
+            : "Code expired. Request a new code.";
+    }
+
+    function notificationError(error, fallback) {
+        if (error.status === 403) return "Confirm your email before enabling email reminders.";
+        if (error.status === 429) return "Request limit reached. Wait before trying again.";
+        if (error.status === 503) return "Email delivery is temporarily unavailable.";
+        if (error.status === 409) return "Settings changed elsewhere. Reload settings and try again.";
+        if (error.status === 404) return "Notification API not available. Start the latest CampusHub backend.";
+        return fallback;
+    }
+
+    async function loadNotificationPrefs(showMessage = false) {
+        if (!token || !currentUser || ending || notificationBusy) return;
+        notificationBusy = true;
+        updateNotificationControls();
+        if (showMessage) notificationMessage("Loading settings…");
+        try {
+            notificationPrefs = readNotificationPrefs(await apiRequest("/notifications/preferences"));
+            renderNotificationPrefs();
+            if (showMessage) notificationMessage("");
+        } catch (error) {
+            if (!ending && showMessage) notificationMessage(notificationError(error, "Unable to load notification settings. Reload to retry."), true);
+        } finally {
+            notificationBusy = false;
+            if (!ending) updateNotificationControls();
+        }
+    }
+
+    $("openNotifications").addEventListener("click", async () => {
+        if (!token || ending || mutationBusy || workspace.hidden || notificationDialog.open ||
+            document.querySelector("dialog[open]")) return;
+        notificationDialog.showModal();
+        renderNotificationPrefs();
+        await Promise.all([loadNotificationPrefs(true), refreshBrowserPush()]);
+    });
+
+    $("closeNotifications").addEventListener("click", () => notificationDialog.close());
+    $("reloadNotificationPrefs").addEventListener("click", () => {
+        loadNotificationPrefs(true);
+        refreshBrowserPush();
+    });
+
+    $("notificationOtp").addEventListener("input", () => {
+        $("notificationOtp").value = $("notificationOtp").value.replace(/[^0-9]/g, "").slice(0, 6);
+        updateNotificationControls();
+    });
+
+    $("sendNotificationOtp").addEventListener("click", async () => {
+        if (notificationBusy || !notificationPrefs || notificationPrefs.emailVerified ||
+            Date.now() < notificationResendDeadline) return;
+        notificationBusy = true;
+        updateNotificationControls();
+        notificationMessage("Sending confirmation code…");
+        try {
+            const data = await apiRequest("/notifications/email-verification/send", "POST");
+            if (data?.verified === true) {
+                notificationPrefs.emailVerified = true;
+                notificationOtpDeadline = notificationResendDeadline = 0;
+                renderNotificationPrefs();
+                notificationMessage("Your email is already confirmed.");
+            } else {
+                if (!Number.isFinite(data?.expiresIn) || !Number.isFinite(data?.resendAfter)) throw new Error("Invalid response");
+                notificationOtpDeadline = Date.now() + data.expiresIn * 1000;
+                notificationResendDeadline = Date.now() + data.resendAfter * 1000;
+                $("notificationOtp").value = "";
+                notificationMessage("Code sent. Check your inbox or spam folder.");
+            }
+        } catch (error) {
+            if (!ending) {
+                if (error.status === 429 || error.status === 503) notificationResendDeadline = Date.now() + 60000;
+                notificationMessage(notificationError(error, "Unable to send a confirmation code."), true);
+            }
+        } finally {
+            notificationBusy = false;
+            if (!ending) {
+                updateNotificationControls();
+                if (!$("notificationOtpArea").hidden && !$("notificationOtp").disabled && notificationDialog.open) $("notificationOtp").focus();
+            }
+        }
+    });
+
+    $("verifyNotificationOtp").addEventListener("click", async () => {
+        const otp = $("notificationOtp").value;
+        if (notificationBusy || !notificationPrefs || !/^[0-9]{6}$/.test(otp) ||
+            Date.now() >= notificationOtpDeadline) return;
+        notificationBusy = true;
+        updateNotificationControls();
+        notificationMessage("Verifying your email…");
+        try {
+            const data = await apiRequest("/notifications/email-verification/verify", "POST", { otp });
+            if (data?.verified !== true) throw new Error("Verification not confirmed.");
+            notificationPrefs.emailVerified = true;
+            notificationOtpDeadline = notificationResendDeadline = 0;
+            renderNotificationPrefs();
+            notificationMessage("Email confirmed. Choose your reminders and save.");
+        } catch (error) {
+            if (!ending) {
+                if (error.status === 429) notificationOtpDeadline = Date.now();
+                notificationMessage(notificationError(error, "Invalid or expired code. Check the latest email or resend."), true);
+            }
+        } finally {
+            $("notificationOtp").value = "";
+            notificationBusy = false;
+            if (!ending) updateNotificationControls();
+        }
+    });
+
+    notificationForm.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (!notificationPrefs || notificationBusy || !token || ending) return;
+        const zone = $("notificationTimeZone").value.trim();
+        const time = $("taskReminderTime").value;
+        const lead = Number($("studyLeadMinutes").value);
+        if (!validNotificationZone(zone) || !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time) ||
+            !Number.isInteger(lead) || lead < 5 || lead > 120) {
+            notificationMessage("Enter a valid time zone, time, and lead time from 5 to 120 minutes.", true);
+            return;
+        }
+        notificationBusy = true;
+        updateNotificationControls();
+        notificationMessage("Saving settings…");
+        try {
+            notificationPrefs = readNotificationPrefs(await apiRequest("/notifications/preferences", "PUT", {
+                taskEmailEnabled: $("taskEmailEnabled").checked,
+                studyEmailEnabled: $("studyEmailEnabled").checked,
+                timeZone: zone, taskReminderTime: time + ":00", studyLeadMinutes: lead
+            }));
+            renderNotificationPrefs();
+            notificationMessage("Notification settings saved.");
+            checkReminderPopups();
+        } catch (error) {
+            if (!ending) notificationMessage(notificationError(error, "Could not save settings. Try again."), true);
+        } finally {
+            notificationBusy = false;
+            if (!ending) updateNotificationControls();
+        }
+    });
+
+    $("screenReminderEnabled").addEventListener("change", () => {
+        if (!currentUser || ending) return;
+        notificationScreenEnabled = $("screenReminderEnabled").checked;
+        try { localStorage.setItem(notificationStorageKey("screen"), notificationScreenEnabled ? "on" : "off"); }
+        catch {}
+        if (!notificationScreenEnabled) notificationPopups.replaceChildren();
+        else checkReminderPopups();
+    });
+
+    // Convert the current instant to wall-clock time in the configured IANA zone.
+    // In-app reminders run only while the workspace is visible and use loaded tasks.
+    function reminderWallTime(now, zone) {
+        const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+            timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit",
+            hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+        }).formatToParts(now).map(part => [part.type, part.value]));
+        return { date: parts.year + "-" + parts.month + "-" + parts.day,
+            epoch: Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second) };
+    }
+
+    function reminderWallInstant(date, time) {
+        if (!isValidDate(date) || typeof time !== "string" ||
+            !/^([01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?$/.test(time)) return NaN;
+        const [y,m,d] = date.split("-").map(Number);
+        const [h,min,sec = 0] = time.split(":").map(Number);
+        return Date.UTC(y, m - 1, d, h, min, sec);
+    }
+
+    function readReminderSeen() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(notificationStorageKey("seen")) || "{}");
+            if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+                const cutoff = Date.now() - 7 * 86400000;
+                for (const [key, stamp] of Object.entries(saved)) {
+                    if (typeof stamp === "number" && stamp >= cutoff) notificationSeen[key] = stamp;
+                }
+            }
+        } catch {}
+    }
+
+    function showReminderPopup(key, title, detail, route) {
+        if (notificationSeen[key] || notificationPopups.children.length >= 3) return;
+        notificationSeen[key] = Date.now();
+        try { localStorage.setItem(notificationStorageKey("seen"), JSON.stringify(notificationSeen)); } catch {}
+        const popup = document.createElement("article");
+        popup.className = "reminder-popup";
+        const head = document.createElement("div");
+        head.className = "reminder-popup-head";
+        const label = document.createElement("strong");
+        label.textContent = title;
+        const dismiss = document.createElement("button");
+        dismiss.type = "button";
+        dismiss.className = "dialog-close";
+        dismiss.textContent = "×";
+        dismiss.setAttribute("aria-label", "Dismiss reminder");
+        dismiss.addEventListener("click", () => { popup.remove(); checkReminderPopups(); });
+        head.append(label, dismiss);
+        const body = document.createElement("p");
+        body.textContent = detail;
+        const open = document.createElement("button");
+        open.type = "button";
+        open.className = "theme-toggle";
+        open.textContent = route === "tasks" ? "Open tasks" : "Open study planner";
+        open.addEventListener("click", () => {
+            if (!token || ending || mutationBusy) return;
+            popup.remove();
+            navigateTo(route, true, true);
+        });
+        popup.append(head, body, open);
+        notificationPopups.append(popup);
+    }
+
+    function checkReminderPopups() {
+        if (!notificationPrefs || !notificationScreenEnabled || !token || !currentUser ||
+            ending || workspace.hidden || document.hidden) return;
+        readReminderSeen();
+        const prefs = notificationPrefs;
+        const wall = reminderWallTime(new Date(), prefs.timeZone);
+        for (const task of tasks) {
+            if (task.completed || task.dueDate !== wall.date) continue;
+            const due = reminderWallInstant(task.dueDate, prefs.taskReminderTime);
+            if (wall.epoch >= due && wall.epoch < due + 3600000) {
+                showReminderPopup("task:" + task.id + ":" + task.dueDate,
+                    "Task deadline today", task.name, "tasks");
+            }
+        }
+        for (const session of sessions) {
+            if (session.completed) continue;
+            const start = reminderWallInstant(session.date, session.time);
+            if (wall.epoch >= start - prefs.studyLeadMinutes * 60000 && wall.epoch < start) {
+                showReminderPopup("study:" + session.id + ":" + session.date + ":" + session.time,
+                    "Upcoming study session", session.subject + " · " + session.time, "planner");
+            }
+        }
+    }
+
+    function startNotificationReminders() {
+        clearInterval(notificationCheckTimer);
+        notificationSeen = {};
+        notificationScreenEnabled = true;
+        try { notificationScreenEnabled = localStorage.getItem(notificationStorageKey("screen")) !== "off"; } catch {}
+        readReminderSeen();
+        loadNotificationPrefs().then(() => { if (!ending) checkReminderPopups(); });
+        let ticks = 0;
+        notificationCheckTimer = setInterval(() => {
+            if (notificationDialog.open) updateNotificationControls();
+            if (++ticks % 15 === 0) checkReminderPopups();
+        }, 1000);
+    }
+
+    function stopNotificationReminders() {
+        clearInterval(notificationCheckTimer);
+        notificationPrefs = null;
+        notificationOtpDeadline = notificationResendDeadline = 0;
+        notificationSeen = {};
+        $("notificationOtp").value = "";
+        notificationPopups.replaceChildren();
+        if (notificationDialog.open) notificationDialog.close();
     }
 
     // =========================================
@@ -4216,7 +5036,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     function openPageSearch() {
         if (!token || ending || mutationBusy || workspace.hidden ||
-            pageSearchDialog.open || $("notesPdfDialog").open || taskEditDialog.open || libraryDialog.open) return;
+            pageSearchDialog.open || notificationDialog.open || $("notesPdfDialog").open || taskEditDialog.open || libraryDialog.open) return;
         pageSearchInput.value = "";
         filterPageSearch();
         pageSearchDialog.showModal();
@@ -4250,6 +5070,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!document.hidden && token && !workspace.hidden) {
             updateNextSession();
             tickFocusTimer();
+            checkReminderPopups();
             if (!mutationBusy && routeFromHash() === "tasks" && !taskEditDialog.open) displayTasks();
             if (!mutationBusy && routeFromHash() === "calendar" && !taskEditDialog.open) renderCalendar();
         }
