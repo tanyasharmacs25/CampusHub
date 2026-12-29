@@ -410,70 +410,23 @@ document.addEventListener("DOMContentLoaded", () => {
     ) => request(endpoint, method, body, true);
 
     // =========================================
-    // ACCOUNT-SPECIFIC TASK METADATA
+    // CLOUD TASK METADATA + ONE-TIME LEGACY MIGRATION
     // =========================================
 
     function metadataKey() {
-
-        return "campushub_task_metadata:" +
-            API + ":" + currentUser.id;
+        return "campushub_task_metadata:" + API + ":" + currentUser.id;
     }
 
+    // Old metadata is intentionally read-only in this release. Never clear it
+    // before a successful migration or replace it with data from another device.
     function getTaskMetadata() {
-
         if (!currentUser) return {};
-
         try {
-
-            const parsed = JSON.parse(
-                localStorage.getItem(metadataKey()) || "{}"
-            );
-
-            return parsed && typeof parsed === "object"
-                ? parsed
-                : {};
-
-        } catch {
-
-            return {};
-        }
+            const parsed = JSON.parse(localStorage.getItem(metadataKey()) || "{}");
+            return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+        } catch { return {}; }
     }
 
-    function saveTasks() {
-
-        if (!currentUser || ending) return;
-
-        const metadata = {};
-
-        for (const task of tasks) {
-
-            metadata[String(task.id)] = {
-
-                createdAt: task.createdAt || null,
-
-                completedAt: task.completed
-                    ? task.completedAt || null
-                    : null,
-                ...taskExtras(task)
-            };
-        }
-
-        try {
-
-            localStorage.setItem(
-                metadataKey(),
-                JSON.stringify(metadata)
-            );
-            $("taskStorageNotice").textContent = "Categories, due dates and in-progress status are saved in this browser for your account. Export a backup to keep them when changing devices.";
-            $("taskStorageNotice").classList.remove("storage-warning");
-
-        } catch {
-            $("taskStorageNotice").textContent = "Browser storage is unavailable. Categories, due dates and in-progress status may be lost on refresh. Export a backup before leaving.";
-            $("taskStorageNotice").classList.add("storage-warning");
-        }
-    }
-
-    // New fields are account-specific, browser-local metadata. Keep the server API unchanged.
     function taskExtras(record, completed = record.completed) {
         return {
             category: typeof record.category === "string" ? record.category.trim().slice(0, 40) : "",
@@ -486,34 +439,134 @@ document.addEventListener("DOMContentLoaded", () => {
         return task.completed ? "completed" : task.inProgress ? "in-progress" : "todo";
     }
 
-    function normalizeTask(task) {
+    function taskTimestamp(value) {
+        if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(value)) return null;
+        const time = new Date(value);
+        return Number.isFinite(time.getTime()) && time.getUTCFullYear() >= 1000 &&
+            time.getUTCFullYear() <= 9999 ? time.toISOString() : null;
+    }
 
-        const saved =
-            getTaskMetadata()[String(task.id)] || {};
+    function isCloudTask(task) {
+        return task && Number.isSafeInteger(task.id) && task.id > 0 &&
+            Number.isSafeInteger(task.version) && task.version >= 0 &&
+            typeof task.name === "string" && typeof task.completed === "boolean" &&
+            typeof task.metadataMigrated === "boolean" &&
+            typeof task.category === "string" && (task.dueDate === "" || isValidDate(task.dueDate)) &&
+            typeof task.inProgress === "boolean";
+    }
 
-        const priority =
-            String(task.priority).toLowerCase();
+    function requireCloudTasks(list) {
+        if (!Array.isArray(list) || !list.every(isCloudTask))
+            throw new Error("The cloud task API is not ready.");
+        return list;
+    }
 
-        return {
-
-            id: task.id,
-
-            name: String(task.name ?? ""),
-
-            completed: Boolean(task.completed),
-
-            priority: ["high", "medium", "low"].includes(priority)
-                ? priority
-                : "medium",
-
-            createdAt:
-                task.createdAt || saved.createdAt || null,
-
-            completedAt: task.completed
-                ? task.completedAt || saved.completedAt || null
-                : null,
-            ...taskExtras(saved, task.completed)
+    function legacyDetails(task, local) {
+        const record = local[String(task.id)];
+        if (task.metadataMigrated || !record || typeof record !== "object") return null;
+        const extras = taskExtras(record, task.completed);
+        const dates = {
+            createdAt: taskTimestamp(record.createdAt),
+            completedAt: task.completed ? taskTimestamp(record.completedAt) : null
         };
+        if (!extras.category && !extras.dueDate && !extras.inProgress &&
+            !dates.createdAt && !dates.completedAt) return null;
+        return { id: task.id, ...extras, ...dates };
+    }
+
+    async function migrateLegacyTaskMetadata(remote) {
+        requireCloudTasks(remote);
+        const local = getTaskMetadata();
+        const candidates = remote.map(task => legacyDetails(task, local)).filter(Boolean);
+        const updated = new Map(remote.map(task => [task.id, task]));
+
+        // Batches keep initial login from needing one HTTP request per old task.
+        // The server checks the account and migration marker in a transaction.
+        for (let i = 0; i < candidates.length; i += 100) {
+            const chunk = candidates.slice(i, i + 100);
+            try {
+                const responses = requireCloudTasks(await apiRequest("/tasks/metadata/migrate", "PUT", chunk));
+                if (responses.length !== chunk.length ||
+                    !chunk.every(item => responses.some(response => response.id === item.id && response.metadataMigrated)))
+                    throw new Error("Incomplete migration response");
+                responses.forEach(task => updated.set(task.id, task));
+            } catch (error) {
+                if (!token || ending) throw error;
+                // A timeout or conflict may mean that a migration already succeeded.
+                // Never retry blindly. Keep the original browser copy and use the
+                // current cloud revision on the next explicit refresh or sign-in.
+                console.error("Task metadata migration pending", error);
+                break;
+            }
+        }
+        if (!token || ending) throw new Error("Session ended.");
+        return [...updated.values()].map(task => normalizeTask(task, local));
+    }
+
+    function normalizeTask(task, local = {}) {
+        if (!isCloudTask(task)) throw new Error("Invalid cloud task response.");
+        const legacy = legacyDetails(task, local);
+        const priority = String(task.priority).toLowerCase();
+        return {
+            id: task.id,
+            name: String(task.name ?? ""),
+            completed: Boolean(task.completed),
+            priority: ["high", "medium", "low"].includes(priority) ? priority : "medium",
+            version: task.version,
+            metadataMigrated: task.metadataMigrated,
+            localOnly: Boolean(legacy),
+            createdAt: taskTimestamp(task.createdAt) || (legacy && legacy.createdAt) || null,
+            completedAt: task.completed ? taskTimestamp(task.completedAt) ||
+                (legacy && legacy.completedAt) || null : null,
+            ...taskExtras(legacy || task, task.completed)
+        };
+    }
+
+    function updateTaskSyncNotice() {
+        const pending = tasks.filter(task => task.localOnly).length;
+        const message = pending ?
+            pending + (pending === 1 ? " task has" : " tasks have") +
+                " older details awaiting cloud sync. Keep this browser's data and use Refresh tasks to retry." :
+            "Tasks, categories, deadlines and progress are saved to your account. Older details migrate from this browser when available.";
+        for (const id of ["taskStorageNotice", "calendarStorageNotice"]) {
+            $(id).textContent = message;
+            $(id).classList.toggle("storage-warning", pending > 0);
+        }
+    }
+
+    function taskWritePayload(task, changes = {}) {
+        const next = {...task, ...changes};
+        return {
+            name: next.name, completed: Boolean(next.completed), priority: next.priority || "medium",
+            ...taskExtras(next), version: task.version
+        };
+    }
+
+    function taskDeleteEndpoint(task) {
+        return "/tasks/" + task.id + "?version=" + encodeURIComponent(task.version);
+    }
+
+    function taskWriteFailed(error, fallback) {
+        console.error(error);
+        if (error.status === 409) {
+            showToast("This task changed on another device. Refresh tasks and try again.", "error", 6500);
+        } else {
+            showToast(fallback, "error");
+        }
+    }
+
+    async function refreshTasksFromCloud() {
+        try {
+            const remote = await apiRequest("/tasks");
+            tasks = await migrateLegacyTaskMetadata(remote);
+            updateTaskSyncNotice();
+            displayTasks();
+            showToast(tasks.some(task => task.localOnly) ?
+                "Some older details still need syncing. Your browser copy is kept." : "Tasks refreshed from your account.",
+                tasks.some(task => task.localOnly) ? "info" : "success");
+        } catch (error) {
+            taskWriteFailed(error, "Unable to refresh tasks. Your current view is unchanged.");
+        }
     }
 
     function normalizeSession(session) {
@@ -540,17 +593,20 @@ document.addEventListener("DOMContentLoaded", () => {
             remoteTasks,
             remoteSessions,
             remoteNotes,
-            remoteLibrary
+            remoteLibrary,
+            taskSyncVersion
         ] = await Promise.all([
 
             apiRequest("/tasks"),
             apiRequest("/sessions"),
             apiRequest("/notes"),
-            apiRequest("/notes/library").catch(() => null)
+            apiRequest("/notes/library").catch(() => null),
+            apiRequest("/tasks/sync-version")
 
         ]);
 
         if (
+            taskSyncVersion?.version !== 2 ||
             !Array.isArray(remoteTasks) ||
             !Array.isArray(remoteSessions) ||
             !remoteNotes ||
@@ -565,7 +621,7 @@ document.addEventListener("DOMContentLoaded", () => {
             );
         }
 
-        tasks = remoteTasks.map(normalizeTask);
+        tasks = await migrateLegacyTaskMetadata(remoteTasks);
 
         sessions = remoteSessions.map(normalizeSession);
 
@@ -578,7 +634,7 @@ document.addEventListener("DOMContentLoaded", () => {
         saveMessage.textContent =
             "Your notes are saved automatically to your account.";
 
-        saveTasks();
+        updateTaskSyncNotice();
 
         displayTasks();
 
@@ -1313,7 +1369,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const payload = {
             name,
             completed: false,
-            priority
+            priority, category, dueDate, inProgress: false
         };
 
         try {
@@ -1324,18 +1380,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 payload
             );
 
-            tasks.push({
-
-                ...created,
-
-                createdAt: new Date().toISOString(),
-
-                completedAt: null,
-                category,
-                dueDate,
-                inProgress: false
-
-            });
+            tasks.push(normalizeTask(created));
 
             taskForm.reset();
 
@@ -1345,7 +1390,7 @@ document.addEventListener("DOMContentLoaded", () => {
             updateCustomCategoryField(taskCategoryChoice, "taskCustomCategoryField", taskCategory);
             taskDueDate.value = "";
 
-            saveTasks();
+            updateTaskSyncNotice();
 
             displayTasks();
 
@@ -1370,65 +1415,37 @@ document.addEventListener("DOMContentLoaded", () => {
     async function setTaskStatus(id, status) {
         const task = tasks.find(item => String(item.id) === String(id));
         if (!task || !taskStatuses.includes(status) || status === taskStatus(task)) return;
+        if (task.localOnly) {
+            displayTasks();
+            showToast("Refresh tasks to finish syncing older details before editing this task.", "info");
+            return;
+        }
         const completed = status === "completed";
         try {
-            // Only send fields supported by the current backend.
-            if (task.completed !== completed) {
-                const updated = await apiRequest(`/tasks/${id}`, "PUT", {
-                    name: task.name, priority: task.priority, completed
-                });
-                Object.assign(task, updated, {
-                    createdAt: task.createdAt,
-                    completedAt: completed ? new Date().toISOString() : null,
-                    category: task.category,
-                    dueDate: task.dueDate
-                });
-            }
-            task.inProgress = status === "in-progress";
-            saveTasks();
+            const updated = await apiRequest("/tasks/" + id, "PUT", taskWritePayload(task, {
+                completed, inProgress: status === "in-progress"
+            }));
+            Object.assign(task, normalizeTask(updated));
+            updateTaskSyncNotice();
             displayTasks();
             showToast(completed ? "Task marked as completed." : "Task moved to " + taskStatusLabels[status] + ".");
         } catch (error) {
-            console.error(error);
             displayTasks();
-            showToast("Unable to update task.", "error");
+            taskWriteFailed(error, "Unable to update task. Refresh tasks before retrying if needed.");
         }
     }
 
     async function deleteTask(id) {
-
-        if (!confirm(
-            "Are you sure you want to delete this task?"
-        )) {
-
-            return;
-        }
-
+        const task = tasks.find(item => String(item.id) === String(id));
+        if (!task || !confirm("Are you sure you want to delete this task?")) return;
         try {
-
-            await apiRequest(
-                `/tasks/${id}`,
-                "DELETE"
-            );
-
-            tasks = tasks.filter(
-                task => String(task.id) !== String(id)
-            );
-
-            saveTasks();
-
+            await apiRequest(taskDeleteEndpoint(task), "DELETE");
+            tasks = tasks.filter(item => String(item.id) !== String(id));
+            updateTaskSyncNotice();
             displayTasks();
-
             showToast("Task deleted.", "info");
-
         } catch (error) {
-
-            console.error(error);
-
-            showToast(
-                "Unable to delete task.",
-                "error"
-            );
+            taskWriteFailed(error, "Unable to delete task.");
         }
     }
 
@@ -1436,6 +1453,10 @@ document.addEventListener("DOMContentLoaded", () => {
         if (mutationBusy || ending || !token || taskEditDialog.open) return;
         const task = tasks.find(item => String(item.id) === String(id));
         if (!task) return;
+        if (task.localOnly) {
+            showToast("Refresh tasks to finish syncing older details before editing this task.", "info");
+            return;
+        }
         editingTaskId = task.id;
         $("taskEditName").value = task.name;
         $("taskEditPriority").value = task.priority;
@@ -1451,7 +1472,7 @@ document.addEventListener("DOMContentLoaded", () => {
     function saveTaskEdit(event) {
         event.preventDefault();
         const task = tasks.find(item => String(item.id) === String(editingTaskId));
-        if (!task || !taskEditDialog.open) return;
+        if (!task || !taskEditDialog.open || task.localOnly) return;
         const name = $("taskEditName").value.trim();
         const priority = $("taskEditPriority").value;
         const category = readTaskCategory(taskEditCategoryChoice, $("taskEditCategory"));
@@ -1469,22 +1490,17 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         taskEditDialog.close();
         return runMutation(async () => {
-        try {
-            if (task.name !== name || task.priority !== priority) {
-                const updated = await apiRequest(`/tasks/${task.id}`, "PUT", {
-                    name, completed: task.completed, priority
-                });
-                Object.assign(task, updated, { createdAt: task.createdAt, completedAt: task.completedAt, inProgress: task.inProgress });
+            try {
+                const updated = await apiRequest("/tasks/" + task.id, "PUT",
+                    taskWritePayload(task, {name, priority, category, dueDate}));
+                Object.assign(task, normalizeTask(updated));
+                updateTaskSyncNotice();
+                displayTasks();
+                showToast("Task updated successfully.");
+            } catch (error) {
+                displayTasks();
+                taskWriteFailed(error, "Unable to update task. Refresh tasks before retrying if needed.");
             }
-            Object.assign(task, { category, dueDate });
-            saveTasks();
-            displayTasks();
-            showToast("Task updated successfully.");
-        } catch (error) {
-            console.error(error);
-            displayTasks();
-            showToast("Unable to update task. Your previous values are unchanged.", "error");
-        }
         })();
     }
 
@@ -3470,36 +3486,18 @@ document.addEventListener("DOMContentLoaded", () => {
             ]);
 
         const createdTasks = [];
-
+        requireCloudTasks(oldTasks);
         for (const task of newTasks) {
-
-            const created = await apiRequest(
-
-                "/tasks",
-
-                "POST",
-
-                {
-
-                    name: task.name,
-
-                    completed: task.completed,
-
-                    priority: task.priority || "medium"
-
-                }
-            );
-
-            createdTasks.push({
-
-                ...created,
-
-                createdAt: task.createdAt || null,
-
-                completedAt: task.completed ? task.completedAt || null : null,
-                ...taskExtras(task)
-
+            const created = await apiRequest("/tasks", "POST", {
+                name: task.name,
+                completed: task.completed,
+                priority: task.priority || "medium",
+                ...taskExtras(task),
+                preserveHistory: true,
+                createdAt: taskTimestamp(task.createdAt),
+                completedAt: task.completed ? taskTimestamp(task.completedAt) : null
             });
+            createdTasks.push(normalizeTask(created));
         }
 
         const createdSessions = [];
@@ -3546,7 +3544,7 @@ document.addEventListener("DOMContentLoaded", () => {
         for (const task of oldTasks) {
 
             await apiRequest(
-                `/tasks/${task.id}`,
+                taskDeleteEndpoint(task),
                 "DELETE"
             );
         }
@@ -3692,7 +3690,7 @@ document.addEventListener("DOMContentLoaded", () => {
             lastSavedNote = backup.notes;
             updateNoteWordCount();
 
-            saveTasks();
+            updateTaskSyncNotice();
 
             displayTasks();
 
@@ -3777,10 +3775,11 @@ document.addEventListener("DOMContentLoaded", () => {
             const remoteSessions =
                 await apiRequest("/sessions");
 
+            requireCloudTasks(remoteTasks);
             for (const task of remoteTasks) {
 
                 await apiRequest(
-                    `/tasks/${task.id}`,
+                    taskDeleteEndpoint(task),
                     "DELETE"
                 );
             }
@@ -3809,7 +3808,7 @@ document.addEventListener("DOMContentLoaded", () => {
             updateNoteWordCount();
             resetFocusState();
 
-            saveTasks();
+            updateTaskSyncNotice();
 
             taskSearch.value = "";
 
@@ -4356,6 +4355,9 @@ document.addEventListener("DOMContentLoaded", () => {
     // =========================================
     // EVENT LISTENERS
     // =========================================
+
+    $("refreshCloudTasks").addEventListener("click", runMutation(refreshTasksFromCloud));
+    $("refreshCalendarTasks").addEventListener("click", runMutation(refreshTasksFromCloud));
 
     taskForm.addEventListener(
         "submit",

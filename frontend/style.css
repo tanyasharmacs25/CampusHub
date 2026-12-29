@@ -2940,3 +2940,10 @@ body.dark-theme .calendar-section { --calendar-task-bg: #382d55; --calendar-task
 .calendar-date-jump input { width: 137px; max-width: 100%; min-height: 38px; font-family: inherit; font-size: 12px; padding: 7px; color: var(--text); border: 1px solid var(--border); border-radius: 9px; background: var(--card); }
 body.dark-theme .calendar-date-jump input { color-scheme: dark; }
 @media (max-width: 700px) { .calendar-date-jump input { min-height: 34px; } }
+
+/* Task cloud status and explicit refresh */
+.task-cloud-toolbar { display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; margin: 12px 0; }
+.task-cloud-toolbar p { flex: 1 1 240px; margin: 0; line-height: 1.6; }
+.task-cloud-toolbar .theme-toggle { flex-shrink: 0; font-size: 12px; min-height: 36px; padding: 8px 12px; }
+body.dark-theme .task-cloud-toolbar .storage-warning { color: #ffb884; }
+.task-cloud-toolbar .storage-warning { color: #a34c17; }

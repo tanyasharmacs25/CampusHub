@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#7657e8">
     <title>CampusHub | Student Workspace</title>
-    <link rel="stylesheet" href="style.css?v=3.5">
+    <link rel="stylesheet" href="style.css?v=3.6">
 </head>
 <body>
 
@@ -393,8 +393,7 @@
 
                         <p>
                             Understand your productivity this week.
-                            Task timestamps are tracked on this browser
-                            for your account.
+                            Task activity dates are saved to your account. Older tasks without recorded dates stay out of date-based charts.
                         </p>
 
                     </div>
@@ -534,7 +533,10 @@
                     </label>
                     <button type="submit" class="primary-btn">+ Add task</button>
                 </form>
-                <p id="taskStorageNotice" class="task-storage-notice">Categories, due dates and in-progress status are saved in this browser for your account. Export a backup to keep them when changing devices.</p>
+                <div class="task-cloud-toolbar">
+                    <p id="taskStorageNotice" class="task-storage-notice" role="status">Tasks, categories, deadlines and progress are saved to your account.</p>
+                    <button id="refreshCloudTasks" type="button" class="theme-toggle">↻ Refresh tasks</button>
+                </div>
 
                 <div class="list-heading task-list-heading">
                     <div><h3>Your tasks</h3><span id="taskCount" role="status" aria-live="polite">0 tasks</span></div>
@@ -923,7 +925,10 @@
                     </aside>
                 </div>
                 <p id="calendarUndatedNotice" class="calendar-note" hidden></p>
-                <p class="calendar-note">Study sessions use your cloud data. Task deadlines are stored in this browser for your account and included in backups.</p>
+                <div class="task-cloud-toolbar">
+                    <p id="calendarStorageNotice" class="calendar-note" role="status">Task deadlines and study sessions are saved to your account.</p>
+                    <button id="refreshCalendarTasks" type="button" class="theme-toggle">↻ Refresh tasks</button>
+                </div>
             </section>
 
             <!-- FOCUS TIMER -->
@@ -1267,7 +1272,7 @@
 
     </div>
 
-    <script src="script.js?v=3.5"></script>
+    <script src="script.js?v=3.6"></script>
 
 </body>
 </html>
