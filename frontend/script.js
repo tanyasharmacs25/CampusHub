@@ -27,6 +27,16 @@ document.addEventListener("DOMContentLoaded", () => {
     const taskSearch = $("taskSearch");
     const taskFilter = $("taskFilter");
     const taskPriorityFilter = $("taskPriorityFilter");
+    const taskCategory = $("taskCategory");
+    const taskDueDate = $("taskDueDate");
+    const taskCategoryFilter = $("taskCategoryFilter");
+    const taskDueFilter = $("taskDueFilter");
+    const taskSort = $("taskSort");
+    const taskEditDialog = $("taskEditDialog");
+    let editingTaskId = null;
+    let taskLayout = "list";
+    const taskStatuses = ["todo", "in-progress", "completed"];
+    const taskStatusLabels = { todo: "To do", "in-progress": "In progress", completed: "Completed" };
 
     const studyForm = $("studyForm");
     const sessionList = $("sessionList");
@@ -429,7 +439,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 completedAt: task.completed
                     ? task.completedAt || null
-                    : null
+                    : null,
+                ...taskExtras(task)
             };
         }
 
@@ -439,8 +450,26 @@ document.addEventListener("DOMContentLoaded", () => {
                 metadataKey(),
                 JSON.stringify(metadata)
             );
+            $("taskStorageNotice").textContent = "Categories, due dates and in-progress status are saved in this browser for your account. Export a backup to keep them when changing devices.";
+            $("taskStorageNotice").classList.remove("storage-warning");
 
-        } catch {}
+        } catch {
+            $("taskStorageNotice").textContent = "Browser storage is unavailable. Categories, due dates and in-progress status may be lost on refresh. Export a backup before leaving.";
+            $("taskStorageNotice").classList.add("storage-warning");
+        }
+    }
+
+    // New fields are account-specific, browser-local metadata. Keep the server API unchanged.
+    function taskExtras(record, completed = record.completed) {
+        return {
+            category: typeof record.category === "string" ? record.category.trim().slice(0, 40) : "",
+            dueDate: isValidDate(record.dueDate) ? record.dueDate : "",
+            inProgress: !completed && record.inProgress === true
+        };
+    }
+
+    function taskStatus(task) {
+        return task.completed ? "completed" : task.inProgress ? "in-progress" : "todo";
     }
 
     function normalizeTask(task) {
@@ -468,7 +497,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
             completedAt: task.completed
                 ? task.completedAt || saved.completedAt || null
-                : null
+                : null,
+            ...taskExtras(saved, task.completed)
         };
     }
 
@@ -1204,6 +1234,13 @@ document.addEventListener("DOMContentLoaded", () => {
         const name = taskInput.value.trim();
 
         const priority = taskPriority.value;
+        const category = taskCategory.value.trim().slice(0, 40);
+        const dueDate = taskDueDate.value;
+
+        if (dueDate && !isValidDate(dueDate)) {
+            showToast("Please choose a valid due date.", "error");
+            return;
+        }
 
         if (!name) {
 
@@ -1237,13 +1274,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 createdAt: new Date().toISOString(),
 
-                completedAt: null
+                completedAt: null,
+                category,
+                dueDate,
+                inProgress: false
 
             });
 
             taskForm.reset();
 
             taskPriority.value = "medium";
+            taskCategory.value = "";
+            taskDueDate.value = "";
 
             saveTasks();
 
@@ -1263,61 +1305,35 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     async function toggleTask(id) {
+        const task = tasks.find(item => String(item.id) === String(id));
+        if (task) await setTaskStatus(id, task.completed ? "todo" : "completed");
+    }
 
-        const task = tasks.find(
-            item => String(item.id) === String(id)
-        );
-
-        if (!task) return;
-
-        const completed = !task.completed;
-
-        const payload = {
-            name: task.name,
-            completed,
-            priority: task.priority
-        };
-
+    async function setTaskStatus(id, status) {
+        const task = tasks.find(item => String(item.id) === String(id));
+        if (!task || !taskStatuses.includes(status) || status === taskStatus(task)) return;
+        const completed = status === "completed";
         try {
-
-            const updated = await apiRequest(
-                `/tasks/${id}`,
-                "PUT",
-                payload
-            );
-
-            const completedAt = completed
-                ? new Date().toISOString()
-                : null;
-
-            Object.assign(task, updated, {
-
-                createdAt: task.createdAt,
-
-                completedAt
-
-            });
-
+            // Only send fields supported by the current backend.
+            if (task.completed !== completed) {
+                const updated = await apiRequest(`/tasks/${id}`, "PUT", {
+                    name: task.name, priority: task.priority, completed
+                });
+                Object.assign(task, updated, {
+                    createdAt: task.createdAt,
+                    completedAt: completed ? new Date().toISOString() : null,
+                    category: task.category,
+                    dueDate: task.dueDate
+                });
+            }
+            task.inProgress = status === "in-progress";
             saveTasks();
-
             displayTasks();
-
-            showToast(
-                completed
-                    ? "Task marked as completed."
-                    : "Task moved back to pending."
-            );
-
+            showToast(completed ? "Task marked as completed." : "Task moved to " + taskStatusLabels[status] + ".");
         } catch (error) {
-
             console.error(error);
-
             displayTasks();
-
-            showToast(
-                "Unable to update task.",
-                "error"
-            );
+            showToast("Unable to update task.", "error");
         }
     }
 
@@ -1358,227 +1374,192 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    async function editTask(id) {
-
-        const task = tasks.find(
-            item => String(item.id) === String(id)
-        );
-
+    function openTaskEditor(id) {
+        if (mutationBusy || ending || !token || taskEditDialog.open) return;
+        const task = tasks.find(item => String(item.id) === String(id));
         if (!task) return;
+        editingTaskId = task.id;
+        $("taskEditName").value = task.name;
+        $("taskEditPriority").value = task.priority;
+        $("taskEditCategory").value = task.category || "";
+        $("taskEditDueDate").value = task.dueDate || "";
+        taskEditDialog.showModal();
+        $("taskEditName").focus();
+    }
 
-        const name = prompt(
-            "Enter updated task name:",
-            task.name
-        );
-
-        if (name === null) return;
-
-        if (!name.trim()) {
-
-            showToast(
-                "Task name cannot be empty.",
-                "error"
-            );
-
+    function saveTaskEdit(event) {
+        event.preventDefault();
+        const task = tasks.find(item => String(item.id) === String(editingTaskId));
+        if (!task || !taskEditDialog.open) return;
+        const name = $("taskEditName").value.trim();
+        const priority = $("taskEditPriority").value;
+        const category = $("taskEditCategory").value.trim().slice(0, 40);
+        const dueDate = $("taskEditDueDate").value;
+        if (!name || name.length > 120 || !["high", "medium", "low"].includes(priority) ||
+            (dueDate && !isValidDate(dueDate))) {
+            showToast("Enter a valid task name, priority and due date.", "error");
             return;
         }
-
-        const priorityInput = prompt(
-            "Enter priority: high, medium, or low",
-            task.priority
-        );
-
-        if (priorityInput === null) return;
-
-        const priority =
-            priorityInput.trim().toLowerCase();
-
-        if (!["high", "medium", "low"].includes(priority)) {
-
-            showToast(
-                "Priority must be high, medium, or low.",
-                "error"
-            );
-
-            return;
-        }
-
+        taskEditDialog.close();
+        return runMutation(async () => {
         try {
-
-            const payload = {
-                name: name.trim(),
-                completed: task.completed,
-                priority
-            };
-
-            const updated = await apiRequest(
-                `/tasks/${id}`,
-                "PUT",
-                payload
-            );
-
-            Object.assign(task, updated);
-
+            if (task.name !== name || task.priority !== priority) {
+                const updated = await apiRequest(`/tasks/${task.id}`, "PUT", {
+                    name, completed: task.completed, priority
+                });
+                Object.assign(task, updated, { createdAt: task.createdAt, completedAt: task.completedAt, inProgress: task.inProgress });
+            }
+            Object.assign(task, { category, dueDate });
             saveTasks();
-
             displayTasks();
-
             showToast("Task updated successfully.");
-
         } catch (error) {
-
             console.error(error);
-
             displayTasks();
-
-            showToast(
-                "Unable to update task.",
-                "error"
-            );
+            showToast("Unable to update task. Your previous values are unchanged.", "error");
         }
+        })();
     }
 
     // =========================================
-    // TASK SEARCH AND FILTERS
+    // TASK SEARCH, FILTERS AND BOARD
     // =========================================
 
+    function taskDueState(task, today = getLocalDateString(new Date())) {
+        if (!task.dueDate) return "none";
+        if (task.completed) return "completed";
+        return task.dueDate < today ? "overdue" : task.dueDate === today ? "today" : "upcoming";
+    }
+
+    function updateCategoryOptions() {
+        const selected = taskCategoryFilter.value || "all";
+        const categories = [...new Set(tasks.map(task => task.category).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+        const options = [["all", "All categories"], ["none", "Uncategorized"], ...categories.map(category => ["cat:" + category, category])];
+        taskCategoryFilter.replaceChildren(...options.map(([value, name]) => {
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = name;
+            return option;
+        }));
+        taskCategoryFilter.value = options.some(([value]) => value === selected) ? selected : "all";
+    }
+
     function getFilteredTasks() {
-
-        const term =
-            taskSearch.value.trim().toLowerCase();
-
-        return tasks.filter(task => {
-
-            return (
-
-                task.name.toLowerCase().includes(term) &&
-
-                (
-                    taskFilter.value === "all" ||
-
-                    (
-                        taskFilter.value === "completed" &&
-                        task.completed
-                    ) ||
-
-                    (
-                        taskFilter.value === "pending" &&
-                        !task.completed
-                    )
-                ) &&
-
-                (
-                    taskPriorityFilter.value === "all" ||
-                    task.priority === taskPriorityFilter.value
-                )
-
-            );
+        const term = taskSearch.value.trim().toLowerCase();
+        const status = taskFilter.value;
+        const category = taskCategoryFilter.value;
+        const due = taskDueFilter.value;
+        const today = getLocalDateString(new Date());
+        const results = tasks.filter(task =>
+            (task.name.toLowerCase().includes(term) || (task.category || "").toLowerCase().includes(term)) &&
+            (status === "all" || (status === "pending" ? !task.completed : taskStatus(task) === status)) &&
+            (taskPriorityFilter.value === "all" || task.priority === taskPriorityFilter.value) &&
+            (category === "all" || (category === "none" ? !task.category : "cat:" + task.category === category)) &&
+            (due === "all" || (due === "none" ? !task.dueDate : taskDueState(task, today) === due))
+        );
+        const newest = (a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) || Number(b.id) - Number(a.id);
+        const priorityRank = { high: 0, medium: 1, low: 2 };
+        return results.sort((a, b) => {
+            switch (taskSort.value) {
+                case "due": return (a.dueDate || "9999-99-99").localeCompare(b.dueDate || "9999-99-99") || newest(a, b);
+                case "priority": return priorityRank[a.priority] - priorityRank[b.priority] || newest(a, b);
+                case "name": return a.name.localeCompare(b.name) || newest(a, b);
+                default: return newest(a, b);
+            }
         });
+    }
+
+    function renderTaskCard(task) {
+        const li = document.createElement("li");
+        li.className = "task-item";
+        const state = taskDueState(task);
+        const dateLabel = state === "overdue" ? "Overdue · " : state === "today" ? "Due today · " : "Due ";
+        li.innerHTML = `
+            <div class="task-left">
+                <input type="checkbox" ${task.completed ? "checked" : ""} aria-label="Complete ${escapeHTML(task.name)}">
+                <div class="task-title-wrap">
+                    <span class="task-name ${task.completed ? "completed" : ""}">${escapeHTML(task.name)}</span>
+                    <div class="task-chips">
+                        <span class="priority-badge priority-${task.priority}">${task.priority} priority</span>
+                        ${task.category ? '<span class="task-chip">' + escapeHTML(task.category) + '</span>' : ""}
+                        ${task.dueDate ? '<span class="task-chip task-due-' + state + '">' + dateLabel + escapeHTML(formatDate(task.dueDate)) + '</span>' : ""}
+                    </div>
+                </div>
+            </div>
+            <div class="task-meta">
+                <select class="task-status-select" aria-label="Status of ${escapeHTML(task.name)}">
+                    ${taskStatuses.map(status => '<option value="' + status + '"' + (taskStatus(task) === status ? ' selected' : '') + '>' + taskStatusLabels[status] + '</option>').join("")}
+                </select>
+                <div class="task-actions">
+                    <button class="edit-btn" type="button" aria-label="Edit ${escapeHTML(task.name)}">Edit</button>
+                    <button class="delete-btn" type="button" aria-label="Delete ${escapeHTML(task.name)}">Delete</button>
+                </div>
+            </div>`;
+        li.querySelector("input").addEventListener("change", () => runMutation(toggleTask)(task.id));
+        const statusSelect = li.querySelector(".task-status-select");
+        statusSelect.addEventListener("change", () => runMutation(setTaskStatus)(task.id, statusSelect.value));
+        li.querySelector(".edit-btn").addEventListener("click", () => openTaskEditor(task.id));
+        li.querySelector(".delete-btn").addEventListener("click", () => runMutation(deleteTask)(task.id));
+        return li;
+    }
+
+    function setTaskLayout(layout) {
+        taskLayout = layout;
+        displayTasks();
+    }
+
+    function resetTaskFilters() {
+        taskSearch.value = "";
+        taskFilter.value = "all";
+        taskPriorityFilter.value = "all";
+        taskCategoryFilter.value = "all";
+        taskDueFilter.value = "all";
+        taskSort.value = "newest";
+        displayTasks();
     }
 
     function displayTasks() {
-
-        taskList.innerHTML = "";
-
+        updateCategoryOptions();
         const filtered = getFilteredTasks();
-
-        if (!filtered.length) {
-
-            const hasTasks = tasks.length > 0;
-
-            taskList.innerHTML = `
-
-                <li class="empty-state">
-
-                    <div class="empty-state-icon">
-                        ${hasTasks ? "⌕" : "✓"}
-                    </div>
-
-                    <h3>
-                        ${hasTasks
-                            ? "No matching tasks found"
-                            : "Your task list is clear"}
-                    </h3>
-
-                    <p>
-                        ${hasTasks
-                            ? "Try another search or change your filters."
-                            : "Add your first task above and start making progress."}
-                    </p>
-
-                </li>
-            `;
+        const board = taskLayout === "board";
+        taskList.hidden = board;
+        $("taskBoard").hidden = !board;
+        $("taskListView").setAttribute("aria-pressed", String(!board));
+        $("taskBoardView").setAttribute("aria-pressed", String(board));
+        taskList.replaceChildren();
+        const columns = [
+            ["todo", "taskBoardTodo", "taskBoardTodoCount"],
+            ["in-progress", "taskBoardInProgress", "taskBoardInProgressCount"],
+            ["completed", "taskBoardDone", "taskBoardDoneCount"]
+        ];
+        for (const [status, id, countId] of columns) {
+            const items = filtered.filter(task => taskStatus(task) === status);
+            $(countId).textContent = items.length;
+            $(id).replaceChildren();
+            if (board) {
+                items.forEach(task => $(id).appendChild(renderTaskCard(task)));
+                if (!items.length) $(id).innerHTML = '<li class="task-board-empty">No matching tasks</li>';
+            }
         }
-
-        filtered.forEach(task => {
-
-            const li = document.createElement("li");
-
-            li.className = "task-item";
-
-            li.innerHTML = `
-
-                <div class="task-left">
-
-                    <input
-                        type="checkbox"
-                        ${task.completed ? "checked" : ""}
-                        aria-label="Complete task"
-                    >
-
-                    <span class="task-name ${task.completed ? "completed" : ""}">
-                        ${escapeHTML(task.name)}
-                    </span>
-
-                </div>
-
-                <div class="task-meta">
-
-                    <span class="priority-badge priority-${task.priority}">
-                        ${task.priority} priority
-                    </span>
-
-                    <div class="task-actions">
-
-                        <button class="edit-btn" type="button">
-                            Edit
-                        </button>
-
-                        <button class="delete-btn" type="button">
-                            Delete
-                        </button>
-
-                    </div>
-
-                </div>
-            `;
-
-            li.querySelector("input").addEventListener(
-                "change",
-                () => runMutation(toggleTask)(task.id)
-            );
-
-            li.querySelector(".edit-btn").addEventListener(
-                "click",
-                () => runMutation(editTask)(task.id)
-            );
-
-            li.querySelector(".delete-btn").addEventListener(
-                "click",
-                () => runMutation(deleteTask)(task.id)
-            );
-
-            taskList.appendChild(li);
-        });
-
+        if (!board) {
+            filtered.forEach(task => taskList.appendChild(renderTaskCard(task)));
+            if (!filtered.length) taskList.innerHTML = `
+                <li class="empty-state">
+                    <div class="empty-state-icon">${tasks.length ? "⌕" : "✓"}</div>
+                    <h3>${tasks.length ? "No matching tasks found" : "Your task list is clear"}</h3>
+                    <p>${tasks.length ? "Change your search or filters." : "Add your first task above."}</p>
+                </li>`;
+        }
         updateTaskStats();
-
+        $("taskCount").textContent = `Showing ${filtered.length} of ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`;
+        $("taskTodoCount").textContent = tasks.filter(task => taskStatus(task) === "todo").length;
+        $("taskInProgressCount").textContent = tasks.filter(task => taskStatus(task) === "in-progress").length;
+        const today = getLocalDateString(new Date());
+        $("taskTodayCount").textContent = tasks.filter(task => taskDueState(task, today) === "today").length;
+        $("taskOverdueCount").textContent = tasks.filter(task => taskDueState(task, today) === "overdue").length;
         updatePriorityOverview();
-
         updateRecentActivity();
-
         updateProductivityInsights();
-
         updateWeeklyAnalytics();
     }
 
@@ -2634,7 +2615,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
             task.name.length <= 120 &&
 
-            typeof task.completed === "boolean"
+            typeof task.completed === "boolean" &&
+            (task.category == null || (typeof task.category === "string" && task.category.length <= 40)) &&
+            (task.dueDate == null || task.dueDate === "" || isValidDate(task.dueDate)) &&
+            (task.inProgress == null || typeof task.inProgress === "boolean")
 
         ));
 
@@ -2715,7 +2699,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 createdAt: task.createdAt || null,
 
-                completedAt: task.completedAt || null
+                completedAt: task.completed ? task.completedAt || null : null,
+                ...taskExtras(task)
 
             });
         }
@@ -2869,7 +2854,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 createdAt: task.createdAt || null,
 
-                completedAt: task.completedAt || null
+                completedAt: task.completed ? task.completedAt || null : null,
+                ...taskExtras(task)
 
             }));
 
@@ -3021,6 +3007,9 @@ document.addEventListener("DOMContentLoaded", () => {
             taskFilter.value = "all";
 
             taskPriorityFilter.value = "all";
+            taskCategoryFilter.value = "all";
+            taskDueFilter.value = "all";
+            taskSort.value = "newest";
 
             saveMessage.textContent =
                 "Your notes are saved automatically.";
@@ -3120,6 +3109,7 @@ document.addEventListener("DOMContentLoaded", () => {
             else link.removeAttribute("aria-current");
         });
         if (view === "dashboard") updateNextSession();
+        if (view === "tasks") displayTasks();
         $("pageTitle").textContent = viewNames[view];
         $("viewLabel").textContent = "Workspace / " + viewNames[view];
         if (push && location.hash !== "#" + view) {
@@ -3167,7 +3157,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     function openPageSearch() {
         if (!token || ending || mutationBusy || workspace.hidden ||
-            pageSearchDialog.open || $("notesPdfDialog").open) return;
+            pageSearchDialog.open || $("notesPdfDialog").open || taskEditDialog.open) return;
         pageSearchInput.value = "";
         filterPageSearch();
         pageSearchDialog.showModal();
@@ -3192,13 +3182,16 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     document.addEventListener("keydown", event => {
         if ((event.ctrlKey || event.metaKey) && event.key?.toLowerCase() === "k" &&
-            token && !ending && !workspace.hidden && !mutationBusy && !$("notesPdfDialog").open) {
+            token && !ending && !workspace.hidden && !mutationBusy && !$("notesPdfDialog").open && !taskEditDialog.open) {
             event.preventDefault();
             openPageSearch();
         }
     });
     document.addEventListener("visibilitychange", () => {
-        if (!document.hidden && token && !workspace.hidden) updateNextSession();
+        if (!document.hidden && token && !workspace.hidden) {
+            updateNextSession();
+            if (!mutationBusy && routeFromHash() === "tasks" && !taskEditDialog.open) displayTasks();
+        }
     });
 
     // =========================================
@@ -3302,10 +3295,17 @@ document.addEventListener("DOMContentLoaded", () => {
         displayTasks
     );
 
-    taskPriorityFilter.addEventListener(
-        "change",
-        displayTasks
-    );
+    taskPriorityFilter.addEventListener("change", displayTasks);
+    taskCategoryFilter.addEventListener("change", displayTasks);
+    taskDueFilter.addEventListener("change", displayTasks);
+    taskSort.addEventListener("change", displayTasks);
+    $("resetTaskFilters").addEventListener("click", resetTaskFilters);
+    $("taskListView").addEventListener("click", () => setTaskLayout("list"));
+    $("taskBoardView").addEventListener("click", () => setTaskLayout("board"));
+    $("taskEditForm").addEventListener("submit", saveTaskEdit);
+    $("taskEditClose").addEventListener("click", () => taskEditDialog.close());
+    $("taskEditCancel").addEventListener("click", () => taskEditDialog.close());
+    taskEditDialog.addEventListener("close", () => { editingTaskId = null; });
 
     exportDataBtn.addEventListener(
         "click",
