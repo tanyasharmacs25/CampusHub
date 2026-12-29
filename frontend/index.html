@@ -5,12 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#7657e8">
     <title>CampusHub | Student Workspace</title>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=3.1">
 </head>
 <body>
 
     <div class="toast-container" id="toastContainer"
          aria-live="polite" aria-atomic="false">
+    </div>
+
+    <div id="operationStatus" class="operation-status" role="status" aria-live="polite" hidden>
+        <span class="loading-spinner" aria-hidden="true"></span>
+        <span id="operationText">Saving changes…</span>
     </div>
 
     <!-- AUTHENTICATION -->
@@ -49,10 +54,13 @@
 
                 <label for="loginPassword">Password</label>
 
-                <input id="loginPassword"
+                <div class="password-field">
+                    <input id="loginPassword"
                        type="password"
                        autocomplete="current-password"
                        required>
+                    <button id="loginPasswordToggle" class="password-toggle" type="button" aria-controls="loginPassword" aria-pressed="false">Show</button>
+                </div>
 
                 <button class="primary-btn" type="submit">
                     Sign in
@@ -91,11 +99,14 @@
 
                 <label for="registerPassword">Password</label>
 
-                <input id="registerPassword"
+                <div class="password-field">
+                    <input id="registerPassword"
                        type="password"
                        autocomplete="new-password"
                        minlength="8"
                        required>
+                    <button id="registerPasswordToggle" class="password-toggle" type="button" aria-controls="registerPassword" aria-pressed="false">Show</button>
+                </div>
 
                 <small>Use at least 8 characters.</small>
 
@@ -113,6 +124,13 @@
                 </p>
 
             </form>
+
+            <div id="authLoading" class="auth-loading" hidden>
+                <span class="loading-spinner auth-spinner" aria-hidden="true"></span>
+                <h2 id="authLoadingTitle">Connecting to CampusHub…</h2>
+                <div class="loading-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
+                <p id="slowConnectionHint" hidden>The server may be waking up after inactivity. Keep this page open while it connects.</p>
+            </div>
 
             <p id="authMessage"
                class="auth-message"
@@ -136,7 +154,7 @@
 
             <div class="sidebar-brand-row">
 
-                <div class="brand"><span>C</span> CampusHub</div>
+                <div class="brand"><span>C</span><strong class="brand-text">CampusHub</strong></div>
 
                 <button class="sidebar-close"
                         id="sidebarClose"
@@ -151,35 +169,35 @@
 
             <nav aria-label="Workspace navigation">
 
-                <a href="#dashboard" class="nav-link active">
-                    <span class="nav-icon" aria-hidden="true">▦</span><span>Dashboard</span>
+                <a href="#dashboard" class="nav-link active" aria-label="Dashboard" title="Dashboard">
+                    <span class="nav-icon" aria-hidden="true">▦</span><span class="nav-text">Dashboard</span>
                 </a>
 
-                <a href="#analytics" class="nav-link">
-                    <span class="nav-icon" aria-hidden="true">▥</span><span>Analytics</span>
+                <a href="#analytics" class="nav-link" aria-label="Analytics" title="Analytics">
+                    <span class="nav-icon" aria-hidden="true">▥</span><span class="nav-text">Analytics</span>
                 </a>
 
-                <a href="#tasks" class="nav-link">
-                    <span class="nav-icon" aria-hidden="true">✓</span><span>My Tasks</span>
+                <a href="#tasks" class="nav-link" aria-label="My Tasks" title="My Tasks">
+                    <span class="nav-icon" aria-hidden="true">✓</span><span class="nav-text">My Tasks</span>
                 </a>
 
-                <a href="#planner" class="nav-link">
-                    <span class="nav-icon" aria-hidden="true">▣</span><span>Study Planner</span>
+                <a href="#planner" class="nav-link" aria-label="Study Planner" title="Study Planner">
+                    <span class="nav-icon" aria-hidden="true">▣</span><span class="nav-text">Study Planner</span>
                 </a>
 
-                <a href="#notes" class="nav-link">
-                    <span class="nav-icon" aria-hidden="true">▤</span><span>My Notes</span>
+                <a href="#notes" class="nav-link" aria-label="My Notes" title="My Notes">
+                    <span class="nav-icon" aria-hidden="true">▤</span><span class="nav-text">My Notes</span>
                 </a>
 
-                <a href="#backup" class="nav-link">
-                    <span class="nav-icon" aria-hidden="true">⇩</span><span>Backup</span>
+                <a href="#backup" class="nav-link" aria-label="Backup" title="Backup">
+                    <span class="nav-icon" aria-hidden="true">⇩</span><span class="nav-text">Backup</span>
                 </a>
 
             </nav>
 
             <div class="sidebar-bottom">
 
-                <a href="#backup" class="sidebar-backup">Manage my data <span aria-hidden="true">→</span></a>
+                <a href="#backup" class="sidebar-backup" title="Manage my data" aria-label="Manage my data"><span class="sidebar-backup-text">Manage my data</span><span aria-hidden="true">→</span></a>
 
             </div>
 
@@ -208,6 +226,10 @@
 
                     </button>
 
+                    <button id="desktopSidebarToggle" class="desktop-sidebar-toggle theme-toggle" type="button" aria-label="Collapse sidebar" aria-controls="sidebar" aria-expanded="true" title="Collapse sidebar">
+                        <span class="panel-icon" aria-hidden="true"></span>
+                    </button>
+
                     <div>
 
                         <p class="muted" id="viewLabel">Workspace / Dashboard</p>
@@ -219,6 +241,11 @@
                 </div>
 
                 <div class="topbar-actions">
+                    <button id="openPageSearch" class="page-search-trigger theme-toggle" type="button" aria-haspopup="dialog" aria-label="Find a page, Control or Command K">
+                        <span class="search-icon" aria-hidden="true"></span>
+                        <span class="search-label">Find a page</span>
+                        <kbd aria-hidden="true">Ctrl K</kbd>
+                    </button>
 
                     <button id="themeToggle"
                             class="theme-toggle"
@@ -264,10 +291,12 @@
 
                 </div>
 
-                <div class="hero-art" aria-hidden="true">
-                    <div class="hero-art-card"><span>✓</span><i></i><i></i></div>
-                    <div class="hero-art-card hero-art-secondary"><span>▤</span><i></i><i></i></div>
-                </div>
+                <a class="next-session-card" href="#planner" aria-label="Open study planner">
+                    <div class="next-session-label"><span aria-hidden="true">◷</span> Next study session</div>
+                    <strong id="nextStudyTitle">No upcoming session</strong>
+                    <span id="nextStudyTime">Schedule time for your next subject.</span>
+                    <span class="next-session-link">Open planner <span aria-hidden="true">→</span></span>
+                </a>
 
             </section>
 
@@ -458,12 +487,12 @@
                 <form id="taskForm" class="task-form">
 
                     <input type="text"
-                           id="taskInput"
+                           id="taskInput" aria-label="Task name"
                            placeholder="Enter a new task..."
                            maxlength="120"
                            required>
 
-                    <select id="taskPriority">
+                    <select id="taskPriority" aria-label="New task priority">
 
                         <option value="high">
                             High Priority
@@ -496,10 +525,10 @@
                 <div class="task-filters">
 
                     <input type="search"
-                           id="taskSearch"
+                           id="taskSearch" aria-label="Search tasks"
                            placeholder="Search tasks...">
 
-                    <select id="taskFilter">
+                    <select id="taskFilter" aria-label="Filter task status">
 
                         <option value="all">All Status</option>
                         <option value="pending">Pending</option>
@@ -507,7 +536,7 @@
 
                     </select>
 
-                    <select id="taskPriorityFilter">
+                    <select id="taskPriorityFilter" aria-label="Filter task priority">
 
                         <option value="all">All Priorities</option>
                         <option value="high">High Priority</option>
@@ -606,6 +635,8 @@
 
             </section>
 
+            <div class="dashboard-detail-grid" data-view="dashboard">
+
             <!-- RECENT ACTIVITY -->
 
             <section class="section panel" data-view="dashboard">
@@ -679,6 +710,8 @@
                 </div>
 
             </section>
+
+            </div>
 
             <!-- STUDY PLANNER -->
 
@@ -879,7 +912,7 @@
                         </p>
 
                         <input type="file"
-                               id="importFileInput"
+                               id="importFileInput" aria-label="Choose a CampusHub backup file"
                                accept=".json,application/json">
 
                         <button id="importDataBtn"
@@ -940,6 +973,24 @@
             <a href="#planner"><span aria-hidden="true">▣</span>Planner</a>
             <a href="#notes"><span aria-hidden="true">▤</span>Notes</a>
         </nav>
+        <dialog id="pageSearchDialog" class="page-search-dialog" aria-labelledby="pageSearchHeading">
+            <div class="pdf-heading">
+                <h2 id="pageSearchHeading">Go to a page</h2>
+                <button id="closePageSearch" class="dialog-close" type="button" aria-label="Close page search">×</button>
+            </div>
+            <label class="sr-only" for="pageSearchInput">Find a workspace page</label>
+            <input id="pageSearchInput" type="search" placeholder="Find a page…" autocomplete="off">
+            <div class="page-search-results" aria-label="Matching pages">
+                <button id="jumpDashboard" type="button"><span aria-hidden="true">▦</span>Dashboard<span aria-hidden="true">→</span></button>
+                <button id="jumpAnalytics" type="button"><span aria-hidden="true">▥</span>Analytics<span aria-hidden="true">→</span></button>
+                <button id="jumpTasks" type="button"><span aria-hidden="true">✓</span>My Tasks<span aria-hidden="true">→</span></button>
+                <button id="jumpPlanner" type="button"><span aria-hidden="true">▣</span>Study Planner<span aria-hidden="true">→</span></button>
+                <button id="jumpNotes" type="button"><span aria-hidden="true">▤</span>My Notes<span aria-hidden="true">→</span></button>
+                <button id="jumpBackup" type="button"><span aria-hidden="true">⇩</span>Backup &amp; Restore<span aria-hidden="true">→</span></button>
+                <p id="pageSearchEmpty" hidden>No matching page. Try a different search.</p>
+            </div>
+            <p class="keyboard-help">Press Enter to open the first match, or Esc to close.</p>
+        </dialog>
         <dialog id="notesPdfDialog" class="pdf-dialog" aria-labelledby="pdfHeading">
             <form id="notesPdfForm">
                 <div class="pdf-heading"><h2 id="pdfHeading">Export notes as PDF</h2><button type="button" id="pdfClose" class="dialog-close" aria-label="Close PDF export">×</button></div>
@@ -963,7 +1014,7 @@
 
     </div>
 
-    <script src="script.js"></script>
+    <script src="script.js?v=3.1"></script>
 
 </body>
 </html>

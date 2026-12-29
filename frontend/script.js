@@ -57,6 +57,8 @@ document.addEventListener("DOMContentLoaded", () => {
     let token = null;
     let sessionTimer = null;
     let authBusy = false;
+    let authSlowTimer = null;
+    let operationTimer = null;
     let ending = false;
     let mutationBusy = false;
     let notesTimer = null;
@@ -136,8 +138,8 @@ document.addEventListener("DOMContentLoaded", () => {
     async function restoreSession() {
         const saved = readStoredSession();
         if (!saved) return;
-        setAuthBusy(true);
-        setAuthMessage("Restoring your workspace… The first connection may take a moment.");
+        setAuthBusy(true, "Restoring your workspace…");
+        setAuthMessage("Checking your saved session and loading your study data.");
         token = saved.token;
         currentUser = saved.user;
         try {
@@ -176,16 +178,62 @@ document.addEventListener("DOMContentLoaded", () => {
             ? "Create an account to keep your study data private."
             : "Sign in to your personal study workspace.";
 
+        setPasswordVisibility("loginPassword", "loginPasswordToggle", false);
+        setPasswordVisibility("registerPassword", "registerPasswordToggle", false);
         setAuthMessage("");
     }
 
-    function setAuthBusy(busy) {
+    function setPasswordVisibility(inputId, toggleId, visible) {
+        $(inputId).type = visible ? "text" : "password";
+        $(toggleId).textContent = visible ? "Hide" : "Show";
+        $(toggleId).setAttribute("aria-pressed", String(visible));
+    }
 
+    for (const [field, button] of [
+        ["loginPassword", "loginPasswordToggle"],
+        ["registerPassword", "registerPasswordToggle"]
+    ]) {
+        $(button).addEventListener("click", () => {
+            if (!authBusy) setPasswordVisibility(field, button, $(field).type === "password");
+        });
+    }
+
+    function setAuthBusy(busy, title = "Connecting to CampusHub…") {
         authBusy = busy;
-
         authScreen.querySelectorAll("input, button").forEach(el => {
             el.disabled = busy;
         });
+        authScreen.classList.toggle("is-auth-loading", busy);
+        $("authLoading").hidden = !busy;
+        $("slowConnectionHint").hidden = true;
+        clearTimeout(authSlowTimer);
+        if (busy) {
+            setPasswordVisibility("loginPassword", "loginPasswordToggle", false);
+            setPasswordVisibility("registerPassword", "registerPasswordToggle", false);
+            $("authLoadingTitle").textContent = title;
+            authSlowTimer = setTimeout(() => {
+                if (authBusy && !ending) $("slowConnectionHint").hidden = false;
+            }, 10000);
+        }
+    }
+
+    // Only show a workspace loading indicator for non-instant mutations.
+    // The existing serialization of writes and logout is unchanged.
+    function setWorkspaceBusy(busy, message = "Saving changes…") {
+        clearTimeout(operationTimer);
+        $("operationStatus").hidden = true;
+        workspace.setAttribute("aria-busy", String(busy));
+        if (busy) {
+            workspace.inert = true;
+            $("operationText").textContent = message;
+            operationTimer = setTimeout(() => {
+                if (!ending && mutationBusy && !workspace.hidden) {
+                    $("operationStatus").hidden = false;
+                }
+            }, 250);
+        } else if (token && !ending && !workspace.hidden) {
+            workspace.inert = false;
+        }
     }
 
     function endSession(message = "") {
@@ -193,6 +241,8 @@ document.addEventListener("DOMContentLoaded", () => {
         if (ending) return;
 
         ending = true;
+        setWorkspaceBusy(false);
+        clearTimeout(authSlowTimer);
         clearStoredSession();
 
         token = null;
@@ -512,7 +562,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         if (authBusy) return;
 
-        setAuthBusy(true);
+        setAuthBusy(true, "Signing you in…");
 
         clearStoredSession();
         setAuthMessage("Connecting to server... The first request may take up to 3 minutes. Please wait.");
@@ -549,7 +599,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 email: user.email
             };
 
-            setAuthMessage("Loading your workspace…");
+            $("authLoadingTitle").textContent = "Loading your workspace…";
+            setAuthMessage("Retrieving your tasks, study sessions and notes.");
 
             await loadApplicationData();
 
@@ -618,9 +669,9 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
-        setAuthBusy(true);
+        setAuthBusy(true, "Creating your account…");
 
-        setAuthMessage("Creating your account…");
+        setAuthMessage("Please wait while your account is created.");
 
         try {
 
@@ -669,8 +720,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (mutationBusy || ending) return;
 
         mutationBusy = true;
-
-        workspace.inert = true;
+        setWorkspaceBusy(true, "Signing out…");
 
         clearTimeout(notesTimer);
 
@@ -691,8 +741,7 @@ document.addEventListener("DOMContentLoaded", () => {
         ) {
 
             mutationBusy = false;
-
-            workspace.inert = false;
+            setWorkspaceBusy(false);
 
             return;
         }
@@ -722,6 +771,9 @@ document.addEventListener("DOMContentLoaded", () => {
     // Prevent cached private dashboards after logout.
 
     window.addEventListener("pagehide", () => {
+        clearTimeout(authSlowTimer);
+        clearTimeout(operationTimer);
+        $("operationStatus").hidden = true;
 
         workspace.hidden = true;
 
@@ -760,8 +812,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (mutationBusy || ending || !token) return;
 
             mutationBusy = true;
-
-            workspace.inert = true;
+            setWorkspaceBusy(true);
 
             try {
 
@@ -770,10 +821,7 @@ document.addEventListener("DOMContentLoaded", () => {
             } finally {
 
                 mutationBusy = false;
-
-                if (!ending && token) {
-                    workspace.inert = false;
-                }
+                setWorkspaceBusy(false);
             }
         };
     }
@@ -920,6 +968,22 @@ document.addEventListener("DOMContentLoaded", () => {
             "Open navigation"
         );
     }
+
+    let sidebarCollapsed = false;
+    try { sidebarCollapsed = localStorage.getItem("campushub_sidebar_collapsed") === "true"; } catch {}
+    function applySidebarPreference(collapsed) {
+        sidebarCollapsed = collapsed;
+        document.body.classList.toggle("sidebar-collapsed", collapsed);
+        const toggle = $("desktopSidebarToggle");
+        toggle.setAttribute("aria-expanded", String(!collapsed));
+        toggle.setAttribute("aria-label", collapsed ? "Expand sidebar" : "Collapse sidebar");
+        toggle.title = collapsed ? "Expand sidebar" : "Collapse sidebar";
+    }
+    applySidebarPreference(sidebarCollapsed);
+    $("desktopSidebarToggle").addEventListener("click", () => {
+        applySidebarPreference(!sidebarCollapsed);
+        try { localStorage.setItem("campushub_sidebar_collapsed", String(sidebarCollapsed)); } catch {}
+    });
 
     menuToggle.addEventListener("click", () => {
 
@@ -2298,10 +2362,25 @@ document.addEventListener("DOMContentLoaded", () => {
         });
 
         updatePlannerStats();
+        updateNextSession();
 
         updateProductivityInsights();
 
         updateWeeklyAnalytics();
+    }
+
+    function updateNextSession() {
+        const next = sessions
+            .filter(session => !session.completed)
+            .map(session => ({ session, start: new Date(session.date + "T" + session.time).getTime() }))
+            .filter(item => Number.isFinite(item.start) && item.start >= Date.now())
+            .sort((a, b) => a.start - b.start)[0];
+        $("nextStudyTitle").textContent = next ? next.session.subject : "No upcoming session";
+        $("nextStudyTime").textContent = next
+            ? new Date(next.start).toLocaleString("en-IN", {
+                weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit"
+            }) + " · " + next.session.duration + " min"
+            : "Schedule time for your next subject.";
     }
 
     function updatePlannerStats() {
@@ -3040,6 +3119,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (active) link.setAttribute("aria-current", "page");
             else link.removeAttribute("aria-current");
         });
+        if (view === "dashboard") updateNextSession();
         $("pageTitle").textContent = viewNames[view];
         $("viewLabel").textContent = "Workspace / " + viewNames[view];
         if (push && location.hash !== "#" + view) {
@@ -3061,6 +3141,64 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     window.addEventListener("hashchange", () => {
         if (token && !ending && !workspace.hidden) navigateTo(routeFromHash(), false);
+    });
+
+    // Search and jump to workspace pages (not private-content search).
+    const pageSearchDialog = $("pageSearchDialog");
+    const pageSearchInput = $("pageSearchInput");
+    const pageLinks = [
+        ["dashboard", "jumpDashboard", "home overview"],
+        ["analytics", "jumpAnalytics", "reports progress statistics"],
+        ["tasks", "jumpTasks", "todo assignments"],
+        ["planner", "jumpPlanner", "study session schedule calendar"],
+        ["notes", "jumpNotes", "editor pdf notebook"],
+        ["backup", "jumpBackup", "export import restore data"]
+    ];
+    function filterPageSearch() {
+        const query = pageSearchInput.value.trim().toLowerCase();
+        const matches = [];
+        for (const [view, button, aliases] of pageLinks) {
+            const matched = (viewNames[view] + " " + aliases).toLowerCase().includes(query);
+            $(button).hidden = !matched;
+            if (matched) matches.push(view);
+        }
+        $("pageSearchEmpty").hidden = matches.length > 0;
+        return matches;
+    }
+    function openPageSearch() {
+        if (!token || ending || mutationBusy || workspace.hidden ||
+            pageSearchDialog.open || $("notesPdfDialog").open) return;
+        pageSearchInput.value = "";
+        filterPageSearch();
+        pageSearchDialog.showModal();
+        pageSearchInput.focus();
+    }
+    function jumpToPage(view) {
+        pageSearchDialog.close();
+        navigateTo(view, true, true);
+    }
+    $("openPageSearch").addEventListener("click", openPageSearch);
+    $("closePageSearch").addEventListener("click", () => pageSearchDialog.close());
+    pageSearchInput.addEventListener("input", filterPageSearch);
+    pageSearchInput.addEventListener("keydown", event => {
+        if (event.key === "Enter") {
+            event.preventDefault();
+            const first = filterPageSearch()[0];
+            if (first) jumpToPage(first);
+        }
+    });
+    for (const [view, button] of pageLinks) {
+        $(button).addEventListener("click", () => jumpToPage(view));
+    }
+    document.addEventListener("keydown", event => {
+        if ((event.ctrlKey || event.metaKey) && event.key?.toLowerCase() === "k" &&
+            token && !ending && !workspace.hidden && !mutationBusy && !$("notesPdfDialog").open) {
+            event.preventDefault();
+            openPageSearch();
+        }
+    });
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && token && !workspace.hidden) updateNextSession();
     });
 
     // =========================================
