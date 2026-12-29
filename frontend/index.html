@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#7657e8">
     <title>CampusHub | Student Workspace</title>
-    <link rel="stylesheet" href="style.css?v=3.2">
+    <link rel="stylesheet" href="style.css?v=3.2.1">
 </head>
 <body>
 
@@ -502,21 +502,27 @@
                             <option value="low">Low</option>
                         </select>
                     </label>
-                    <label class="task-field">Category (optional)
-                        <input id="taskCategory" type="text" maxlength="40" list="taskCategorySuggestions" placeholder="e.g. DSA">
-                    </label>
+                    <div class="task-field">
+                        <label for="taskCategoryChoice">Category (optional)</label>
+                        <select id="taskCategoryChoice">
+                            <option value="">Uncategorized</option>
+                            <option value="cat:Assignments">Assignments</option>
+                            <option value="cat:DSA">DSA</option>
+                            <option value="cat:Java">Java</option>
+                            <option value="cat:DBMS">DBMS</option>
+                            <option value="cat:Revision">Revision</option>
+                            <option value="cat:Personal">Personal</option>
+                            <option value="custom">+ Custom category</option>
+                        </select>
+                        <div id="taskCustomCategoryField" class="task-custom-category" hidden>
+                            <label for="taskCategory">Custom category name</label>
+                            <input id="taskCategory" type="text" maxlength="40" placeholder="e.g. Web development" disabled>
+                        </div>
+                    </div>
                     <label class="task-field">Due date (optional)
                         <input id="taskDueDate" type="date" min="1000-01-01" max="9999-12-31">
                     </label>
                     <button type="submit" class="primary-btn">+ Add task</button>
-                    <datalist id="taskCategorySuggestions">
-                        <option value="Assignments"></option>
-                        <option value="DSA"></option>
-                        <option value="Java"></option>
-                        <option value="DBMS"></option>
-                        <option value="Revision"></option>
-                        <option value="Personal"></option>
-                    </datalist>
                 </form>
                 <p id="taskStorageNotice" class="task-storage-notice">Categories, due dates and in-progress status are saved in this browser for your account. Export a backup to keep them when changing devices.</p>
 
@@ -1028,8 +1034,22 @@
                 <input id="taskEditName" type="text" maxlength="120" required>
                 <label for="taskEditPriority">Priority</label>
                 <select id="taskEditPriority"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select>
-                <label for="taskEditCategory">Category (optional)</label>
-                <input id="taskEditCategory" type="text" maxlength="40" list="taskCategorySuggestions">
+                <label for="taskEditCategoryChoice">Category (optional)</label>
+                <select id="taskEditCategoryChoice">
+                            <option value="">Uncategorized</option>
+                            <option value="cat:Assignments">Assignments</option>
+                            <option value="cat:DSA">DSA</option>
+                            <option value="cat:Java">Java</option>
+                            <option value="cat:DBMS">DBMS</option>
+                            <option value="cat:Revision">Revision</option>
+                            <option value="cat:Personal">Personal</option>
+                            <option value="custom">+ Custom category</option>
+                        </select>
+                <div id="taskEditCustomCategoryField" class="task-custom-category" hidden>
+                    <label for="taskEditCategory">Custom category name</label>
+                    <input id="taskEditCategory" type="text" maxlength="40" placeholder="e.g. Web development" disabled>
+                </div>
+                <p id="taskEditCategoryError" class="task-category-error" role="status" hidden></p>
                 <label for="taskEditDueDate">Due date (optional)</label>
                 <input id="taskEditDueDate" type="date" min="1000-01-01" max="9999-12-31">
                 <div class="pdf-actions"><button id="taskEditCancel" type="button" class="theme-toggle">Cancel</button><button type="submit" class="primary-btn">Save changes</button></div>
@@ -1058,7 +1078,7 @@
 
     </div>
 
-    <script src="script.js?v=3.2"></script>
+    <script src="script.js?v=3.2.1"></script>
 
 </body>
 </html>

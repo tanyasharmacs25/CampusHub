@@ -28,6 +28,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const taskFilter = $("taskFilter");
     const taskPriorityFilter = $("taskPriorityFilter");
     const taskCategory = $("taskCategory");
+    const taskCategoryChoice = $("taskCategoryChoice");
+    const taskEditCategoryChoice = $("taskEditCategoryChoice");
+    const presetTaskCategories = ["Assignments", "DSA", "Java", "DBMS", "Revision", "Personal"];
     const taskDueDate = $("taskDueDate");
     const taskCategoryFilter = $("taskCategoryFilter");
     const taskDueFilter = $("taskDueFilter");
@@ -1227,6 +1230,35 @@ document.addEventListener("DOMContentLoaded", () => {
     // TASK MANAGEMENT
     // =========================================
 
+    // Presets plus the account's existing task categories, with a separate custom option.
+    function populateTaskCategoryChoice(select, selected = select.value) {
+        const categories = [...new Set([...presetTaskCategories, ...tasks.map(task => task.category).filter(Boolean)])];
+        const options = [["", "Uncategorized"], ...categories.map(category => ["cat:" + category, category]), ["custom", "+ Custom category"]];
+        select.replaceChildren(...options.map(([value, name]) => {
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = name;
+            return option;
+        }));
+        select.value = options.some(([value]) => value === selected) ? selected : "";
+    }
+
+    function updateCustomCategoryField(select, fieldId, input, focus = false) {
+        const custom = select.value === "custom";
+        $(fieldId).hidden = !custom;
+        input.disabled = !custom;
+        input.required = custom;
+        if (custom && focus) input.focus();
+    }
+
+    function readTaskCategory(select, input) {
+        if (select.value === "custom") {
+            const category = input.value.trim();
+            return category && category.length <= 40 ? category : null;
+        }
+        return select.value.startsWith("cat:") ? select.value.slice(4, 44) : "";
+    }
+
     async function addTask(event) {
 
         event.preventDefault();
@@ -1234,8 +1266,13 @@ document.addEventListener("DOMContentLoaded", () => {
         const name = taskInput.value.trim();
 
         const priority = taskPriority.value;
-        const category = taskCategory.value.trim().slice(0, 40);
+        const category = readTaskCategory(taskCategoryChoice, taskCategory);
         const dueDate = taskDueDate.value;
+
+        if (category === null) {
+            showToast("Enter a custom category name (1–40 characters).", "error");
+            return;
+        }
 
         if (dueDate && !isValidDate(dueDate)) {
             showToast("Please choose a valid due date.", "error");
@@ -1284,7 +1321,9 @@ document.addEventListener("DOMContentLoaded", () => {
             taskForm.reset();
 
             taskPriority.value = "medium";
+            taskCategoryChoice.value = "";
             taskCategory.value = "";
+            updateCustomCategoryField(taskCategoryChoice, "taskCustomCategoryField", taskCategory);
             taskDueDate.value = "";
 
             saveTasks();
@@ -1381,7 +1420,10 @@ document.addEventListener("DOMContentLoaded", () => {
         editingTaskId = task.id;
         $("taskEditName").value = task.name;
         $("taskEditPriority").value = task.priority;
-        $("taskEditCategory").value = task.category || "";
+        populateTaskCategoryChoice(taskEditCategoryChoice, task.category ? "cat:" + task.category : "");
+        $("taskEditCategory").value = "";
+        updateCustomCategoryField(taskEditCategoryChoice, "taskEditCustomCategoryField", $("taskEditCategory"));
+        $("taskEditCategoryError").hidden = true;
         $("taskEditDueDate").value = task.dueDate || "";
         taskEditDialog.showModal();
         $("taskEditName").focus();
@@ -1393,8 +1435,14 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!task || !taskEditDialog.open) return;
         const name = $("taskEditName").value.trim();
         const priority = $("taskEditPriority").value;
-        const category = $("taskEditCategory").value.trim().slice(0, 40);
+        const category = readTaskCategory(taskEditCategoryChoice, $("taskEditCategory"));
         const dueDate = $("taskEditDueDate").value;
+        if (category === null) {
+            $("taskEditCategoryError").textContent = "Enter a custom category name (1–40 characters).";
+            $("taskEditCategoryError").hidden = false;
+            $("taskEditCategory").focus();
+            return;
+        }
         if (!name || name.length > 120 || !["high", "medium", "low"].includes(priority) ||
             (dueDate && !isValidDate(dueDate))) {
             showToast("Enter a valid task name, priority and due date.", "error");
@@ -1520,6 +1568,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function displayTasks() {
         updateCategoryOptions();
+        populateTaskCategoryChoice(taskCategoryChoice);
+        updateCustomCategoryField(taskCategoryChoice, "taskCustomCategoryField", taskCategory);
         const filtered = getFilteredTasks();
         const board = taskLayout === "board";
         taskList.hidden = board;
@@ -3296,6 +3346,14 @@ document.addEventListener("DOMContentLoaded", () => {
     );
 
     taskPriorityFilter.addEventListener("change", displayTasks);
+    taskCategoryChoice.addEventListener("change", () => {
+        updateCustomCategoryField(taskCategoryChoice, "taskCustomCategoryField", taskCategory, true);
+    });
+    taskEditCategoryChoice.addEventListener("change", () => {
+        $("taskEditCategoryError").hidden = true;
+        updateCustomCategoryField(taskEditCategoryChoice, "taskEditCustomCategoryField", $("taskEditCategory"), true);
+    });
+    $("taskEditCategory").addEventListener("input", () => { $("taskEditCategoryError").hidden = true; });
     taskCategoryFilter.addEventListener("change", displayTasks);
     taskDueFilter.addEventListener("change", displayTasks);
     taskSort.addEventListener("change", displayTasks);

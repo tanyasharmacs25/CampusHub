@@ -2730,3 +2730,11 @@ body.dark-theme .task-chip.task-due-today { background: #534029; color: #ffd398;
     #tasks .task-status-select, #tasks .task-board .task-status-select { flex: 1 1 120px; }
     #tasks .task-actions { justify-content: flex-end; }
 }
+
+
+/* Explicit custom task category control */
+.task-custom-category { display: grid; min-width: 0; gap: 6px; }
+.task-custom-category label { font-size: 12px; font-weight: 600; color: var(--muted); }
+.task-custom-category input { width: 100%; }
+.task-category-error { color: #b42b36 !important; font-size: 12px; }
+body.dark-theme .task-category-error { color: #ffb0b6 !important; }
