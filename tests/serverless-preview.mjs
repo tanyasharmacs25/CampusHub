@@ -161,3 +161,99 @@ test('legacy note upsert can only modify authenticated user',async()=>{
   assert.equal(r.status,200);assert.deepEqual(calls[0].params,['17','Study','Study']);
   assert.deepEqual(calls[1].params,['17']);
 });
+
+import {createHash,createECDH} from 'node:crypto';
+import {brevoMailer} from '../frontend/api/_account.mjs';
+import {validPush} from '../frontend/api/_notifications.mjs';
+const previewEnv={CAMPUSHUB_PREVIEW_EMAIL_RECIPIENT:user.email,CAMPUSHUB_VAPID_PUBLIC_KEY:'A'.repeat(87),CAMPUSHUB_VAPID_PRIVATE_KEY:'B'.repeat(43)};
+const accountDeps={...deps,env:previewEnv,writes:true,emailWrites:true,hash:async x=>'hash:'+x,compare:async(x,h)=>h==='hash:'+x,mail:async()=>{}};
+const accountCall=(path,body,q,overrides={})=>route({method:'POST',path:'/auth/'+path,body},{...accountDeps,transaction:async fn=>fn(q),...overrides});
+test('registration is preview-gated and cannot send to non-allowlisted addresses',async()=>{
+  let called=0;const q=async()=>{called++;return [];};
+  const body={email:user.email,name:'Test',password:'password123'};
+  assert.equal((await accountCall('register',body,q,{emailWrites:false})).status,404);
+  assert.equal((await accountCall('register',{...body,email:'other@example.test'},q)).status,404);
+  assert.equal((await accountCall('forgot-password',{email:'other@example.test'},q)).status,200);
+  assert.equal(called,0);
+});
+test('registration OTP is hashed and not returned, respects resend cooldown',async()=>{
+  const calls=[],mails=[];
+  const q=async(sql,params)=>{calls.push({sql,params});return [];};
+  const r=await accountCall('register',{email:user.email,name:'Test',password:'password123'},q,{mail:async(...x)=>mails.push(x)});
+  assert.equal(r.status,200);assert.equal(r.data.requiresVerification,true);assert.ok(!('otp' in r.data));
+  assert.equal(mails.length,1);const code=mails[0][2].match(/\b\d{6}\b/)[0];
+  assert.equal(calls[2].params[1],'hash:password123');assert.equal(calls[2].params[2],'hash:'+code);
+  const pending={last_sent_at:new Date(now*1000).toISOString(),name:'Test',password_hash:'hash:p'};
+  assert.equal((await accountCall('resend-otp',{email:user.email},async sql=>sql.includes('email_otps')?[pending]:[])).status,429);
+});
+test('registration verification persists failed attempts and consumes successful OTP',async()=>{
+  const pending={name:'Test',password_hash:'hash:p',otp_hash:'hash:123456',expires_at:new Date((now+300)*1000).toISOString(),attempts:0};
+  let calls=[];
+  const q=async(sql,params)=>{calls.push({sql,params});return sql.includes('SELECT * FROM email_otps')?[pending]:sql.startsWith('INSERT')?{insertId:17}:[];};
+  assert.equal((await accountCall('verify-otp',{email:user.email,otp:'000000'},q)).status,400);
+  assert.match(calls.at(-1).sql,/attempts=attempts\+1/);
+  calls=[];
+  const r=await accountCall('verify-otp',{email:user.email,otp:'123456'},q);assert.equal(r.status,201);
+  assert.equal(r.data.verified,true);assert.match(calls.at(-1).sql,/DELETE FROM email_otps/);
+  assert.ok(!('password' in r.data));
+  pending.attempts=5;assert.equal((await accountCall('verify-otp',{email:user.email,otp:'123456'},q)).status,429);
+});
+test('password reset is generic, stores SHA-256 digest, uses once and invalidates previous JWT',async()=>{
+  const calls=[],mail=[];
+  const q=async(sql,params)=>{calls.push({sql,params});return sql.includes('FROM users')?[user]:[];};
+  const r=await accountCall('forgot-password',{email:user.email},q,{mail:async(...x)=>mail.push(x)});
+  assert.equal(r.status,200);
+  const code=mail[0][2].match(/[A-Za-z0-9_-]{32}/)[0];const digest=createHash('sha256').update(code).digest('hex');
+  assert.equal(calls[2].params[0],digest);assert.ok(!JSON.stringify(r).includes(code));
+  const reset={token_hash:digest,expires_at:new Date((now+600)*1000).toISOString(),attempts:4};
+  const writes=[];
+  const q2=async(sql,params)=>{writes.push({sql,params});return sql.includes('FROM users')?[user]:sql.includes('SELECT * FROM password_resets')?[reset]:[];};
+  const wrong=await accountCall('reset-password',{email:user.email,code:'A'.repeat(32),password:'new-password'},q2);
+  assert.equal(wrong.status,400);assert.deepEqual(writes.at(-1).params,[5,null,null,'17']);
+  writes.length=0;
+  const success=await accountCall('reset-password',{email:user.email,code,password:'new-password'},q2);
+  assert.equal(success.status,200);assert.equal(writes[2].params[0],'hash:new-password');assert.match(writes.at(-1).sql,/token_hash=NULL/);
+  assert.equal(validCredential(key,readToken(key,token,now),{...user,password:'hash:new-password'}),false);
+});
+test('Brevo preview mail checks allowlist and provider acceptance',async()=>{
+  let sent=0;
+  const send=brevoMailer({...previewEnv,BREVO_API_KEY:'synthetic',BREVO_SENDER_EMAIL:'sender@example.test'},async(url,opts)=>{
+    sent++;assert.equal(url,'https://api.brevo.com/v3/smtp/email');assert.equal(opts.redirect,'error');
+    return {status:201,json:async()=>({messageId:'test'})};
+  });
+  await assert.rejects(()=>send('other@example.test','Test','Test'));
+  await send(user.email,'Test','Test');assert.equal(sent,1);
+});
+const notificationCall=(method,path,body,q,overrides={})=>route({method,path:'/notifications/'+path,body,authorization:'Bearer '+token},{
+  ...accountDeps,query:async(sql,params)=>sql.includes('FROM users')?[user]:q(sql,params),
+  transaction:async fn=>fn(q),...overrides
+});
+test('notification preferences default, require confirmed email, and validate reminder settings',async()=>{
+  const q=async sql=>sql.includes('FROM users')?[user]:[];
+  const r=await notificationCall('GET','preferences',null,q);
+  assert.equal(r.data.emailVerified,false);assert.equal(r.data.taskReminderTime,'09:00');
+  const b={taskEmailEnabled:true,studyEmailEnabled:false,timeZone:'Asia/Kolkata',taskReminderTime:'09:00',studyLeadMinutes:15};
+  assert.equal((await notificationCall('PUT','preferences',b,q)).status,403);
+  assert.equal((await notificationCall('PUT','preferences',{...b,timeZone:'Not/AZone'},q)).status,400);
+});
+test('reminder verification persists incorrect attempts then confirms only own account',async()=>{
+  const c={email:user.email,otp_hash:'hash:123456',expires_at:new Date((now+300)*1000).toISOString(),attempts:0};
+  const writes=[];
+  const q=async(sql,params)=>{writes.push({sql,params});return sql.includes('FROM users')?[user]:sql.includes('SELECT * FROM notification_email_challenges')?[c]:[];};
+  assert.equal((await notificationCall('POST','email-verification/verify',{otp:'000000'},q)).status,400);
+  assert.match(writes.at(-1).sql,/attempts=attempts\+1/);assert.deepEqual(writes.at(-1).params,['17']);
+  writes.length=0;
+  const r=await notificationCall('POST','email-verification/verify',{otp:'123456'},q);
+  assert.equal(r.data.verified,true);assert.deepEqual(writes.at(-1).params,['17']);
+  assert.match(writes.at(-1).sql,/otp_hash=NULL/);
+});
+test('push validation rejects unsafe hosts and invalid encryption keys; owner cannot be replaced',async()=>{
+  const ecdh=createECDH('prime256v1');ecdh.generateKeys();
+  const b={endpoint:'https://fcm.googleapis.com/fcm/send/test',p256dh:ecdh.getPublicKey().toString('base64url'),auth:Buffer.alloc(16,1).toString('base64url')};
+  assert.ok(validPush(b));assert.ok(!validPush({...b,endpoint:'https://localhost/x'}));
+  assert.ok(!validPush({...b,endpoint:'https://fcm.googleapis.com@evil.test/x'}));assert.ok(!validPush({...b,p256dh:'A'.repeat(87)}));
+  const q=async sql=>sql.includes('FROM users')?[user]:sql.includes('FROM browser_push_subscriptions')?[{id:'existing',user_id:'99'}]:[];
+  assert.equal((await notificationCall('POST','push/subscriptions',b,q)).status,409);
+  const limited=async sql=>sql.includes('FROM users')?[user]:sql.includes('COUNT(*)')?[{total:5}]:[];
+  assert.equal((await notificationCall('POST','push/subscriptions',b,limited)).status,429);
+});

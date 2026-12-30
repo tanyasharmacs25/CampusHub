@@ -1,3 +1,5 @@
+import {account,authRoute} from './_account.mjs';
+import {notifications,notificationRoute} from './_notifications.mjs';
 import {workspace,workspaceRoute} from './_workspace.mjs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
@@ -70,7 +72,7 @@ const task = row => ({id:n(row.id),name:row.name,completed:!!row.completed,prior
 const session = row => ({id:n(row.id),subject:row.subject,date:row.date,time:row.time,duration:n(row.duration),completed:!!row.completed});
 const userQuery = 'SELECT id, name, email, password FROM users WHERE email = ? LIMIT 1';
 const dummyHash = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
-export async function route({method,path,body,authorization,version}, {query,compare,key,now,transaction,writes=false}) {
+export async function route({method,path,body,authorization,version}, {query,compare,key,now,transaction,writes=false,emailWrites=false,env={},hash,mail}) {
   if (method === 'GET' && path === '/health') {
     await query('SELECT 1',[]);
     return response(200,{status:'UP',mode:'preview'});
@@ -85,12 +87,14 @@ export async function route({method,path,body,authorization,version}, {query,com
     if (!user || !matched) return unauthorized();
     return response(200,{id:n(user.id),name:user.name,email:user.email,token:issueToken(key,user,now)});
   }
-  if (!workspaceRoute(method,path) && (method !== 'GET' || !['/tasks','/sessions','/notes','/notes/library','/tasks/sync-version'].includes(path)))
+  if(authRoute(method,path))return account({path,body},{transaction,compare,hash,mail,writes,emailWrites,env,now});
+  if (!notificationRoute(method,path) && !workspaceRoute(method,path) && (method !== 'GET' || !['/tasks','/sessions','/notes','/notes/library','/tasks/sync-version'].includes(path)))
     return response(404,{message:'Not implemented in preview'});
   const claims = readToken(key,authorization?.startsWith('Bearer ') ? authorization.slice(7):null,now);
   if (!claims) return response(401,{message:'Unauthorized'});
   const [user] = await query(userQuery,[claims.sub]);
   if (!validCredential(key,claims,user)) return response(401,{message:'Unauthorized'});
+  if(notificationRoute(method,path))return notifications({method,path,body},{query,transaction,user,writes,emailWrites,env,hash,compare,mail,now});
   if (workspaceRoute(method,path)) return workspace({method,path,body,version},{query,transaction,user:user.id,task,session,writes});
   if (path === '/tasks/sync-version') return response(200,{version:2});
   if (path === '/tasks') return response(200,(await query(
