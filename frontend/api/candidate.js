@@ -6,9 +6,38 @@ import {databaseOptions, signingKey, route, previewAllowed} from './_candidate-c
 
 let pool;
 let key;
+
+let dbCheck;
+let dbCheckUntil=0;
+async function previewDbCheck() {
+  // Only the isolated test schema, never a production database. No rows or errors leave the server.
+  if (!dbCheck || Date.now() >= dbCheckUntil) {
+    dbCheckUntil=Date.now()+60000;
+    dbCheck=(async()=>{
+      try {
+        const options=databaseOptions(process.env);
+        if(options.database!=='campushub_preview')return false;
+        signingKey(process.env.JWT_SECRET);
+        pool ??= mysql.createPool(options);
+        for(const table of ['users','tasks','study_sessions','notes','note_libraries','email_otps','password_resets','notification_preferences','notification_email_challenges','browser_push_subscriptions','serverless_auth_limits']) {
+          await pool.query({sql:'SELECT 1 FROM '+table+' LIMIT 1',timeout:5000});
+        }
+        return true;
+      } catch { return false; }
+    })();
+  }
+  return dbCheck;
+}
 export default async function handler(req,res) {
   res.setHeader('Cache-Control','no-store');
   res.setHeader('X-Content-Type-Options','nosniff');
+  if(req.method==='GET' && req.query.route==='/preview-db-check' &&
+    process.env.VERCEL_ENV==='preview' && process.env.VERCEL_GIT_COMMIT_REF==='serverless-preview-stage-1' &&
+    process.env.CAMPUSHUB_SERVERLESS_ENABLED==='1' && process.env.CAMPUSHUB_PREVIEW_DB_CHECK==='1' &&
+    typeof process.env.CAMPUSHUB_PREVIEW_KEY==='string' && process.env.CAMPUSHUB_PREVIEW_KEY.length>=32) {
+    const ok=await previewDbCheck();
+    return res.status(ok?200:503).json({status:ok?'UP':'UNAVAILABLE',mode:'preview-db-check'});
+  }
   if (!previewAllowed(process.env,req.headers['x-campushub-preview-key'])) return res.status(404).json({message:'Not found'});
   try {
     key ??= signingKey(process.env.JWT_SECRET);
