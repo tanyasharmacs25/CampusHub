@@ -23,7 +23,11 @@ async function previewDbCheck() {
           await pool.query({sql:'SELECT 1 FROM '+table+' LIMIT 1',timeout:5000});
         }
         return true;
-      } catch { return false; }
+      } catch (error) {
+        const known=['ETIMEDOUT','ECONNREFUSED','ENOTFOUND','EAI_AGAIN','ECONNRESET','ER_ACCESS_DENIED_ERROR','ER_DBACCESS_DENIED_ERROR','ER_BAD_DB_ERROR','ER_NO_SUCH_TABLE','ER_TABLEACCESS_DENIED_ERROR','PROTOCOL_CONNECTION_LOST','HANDSHAKE_SSL_ERROR','CERT_HAS_EXPIRED','UNABLE_TO_VERIFY_LEAF_SIGNATURE','SELF_SIGNED_CERT_IN_CHAIN','ERR_TLS_CERT_ALTNAME_INVALID','PROTOCOL_SEQUENCE_TIMEOUT','ER_NOT_SUPPORTED_AUTH_MODE'];
+        console.warn('CampusHub preview database check:',known.includes(error?.code)?error.code:'OTHER');
+        return false;
+      }
     })();
   }
   return dbCheck;
