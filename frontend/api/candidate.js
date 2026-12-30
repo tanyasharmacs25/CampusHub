@@ -16,17 +16,22 @@ async function previewDbCheck() {
     dbCheck=(async()=>{
       try {
         const options=databaseOptions(process.env);
-        if(options.database!=='campushub_preview')return false;
+        if(options.database!=='campushub_preview')return 'configuration';
         signingKey(process.env.JWT_SECRET);
         pool ??= mysql.createPool(options);
         for(const table of ['users','tasks','study_sessions','notes','note_libraries','email_otps','password_resets','notification_preferences','notification_email_challenges','browser_push_subscriptions','serverless_auth_limits']) {
           await pool.query({sql:'SELECT 1 FROM '+table+' LIMIT 1',timeout:5000});
         }
-        return true;
+        return 'UP';
       } catch (error) {
         const known=['ETIMEDOUT','ECONNREFUSED','ENOTFOUND','EAI_AGAIN','ECONNRESET','ER_ACCESS_DENIED_ERROR','ER_DBACCESS_DENIED_ERROR','ER_BAD_DB_ERROR','ER_NO_SUCH_TABLE','ER_TABLEACCESS_DENIED_ERROR','PROTOCOL_CONNECTION_LOST','HANDSHAKE_SSL_ERROR','CERT_HAS_EXPIRED','UNABLE_TO_VERIFY_LEAF_SIGNATURE','SELF_SIGNED_CERT_IN_CHAIN','ERR_TLS_CERT_ALTNAME_INVALID','PROTOCOL_SEQUENCE_TIMEOUT','ER_NOT_SUPPORTED_AUTH_MODE'];
         console.warn('CampusHub preview database check:',known.includes(error?.code)?error.code:'OTHER');
-        return false;
+        const code=error?.code;
+        if(['ETIMEDOUT','ECONNREFUSED','ENOTFOUND','EAI_AGAIN','ECONNRESET','PROTOCOL_CONNECTION_LOST','PROTOCOL_SEQUENCE_TIMEOUT'].includes(code))return 'network';
+        if(['ER_ACCESS_DENIED_ERROR','ER_DBACCESS_DENIED_ERROR','ER_NOT_SUPPORTED_AUTH_MODE'].includes(code))return 'authentication';
+        if(['ER_BAD_DB_ERROR','ER_NO_SUCH_TABLE','ER_TABLEACCESS_DENIED_ERROR'].includes(code))return 'schema';
+        if(['HANDSHAKE_SSL_ERROR','CERT_HAS_EXPIRED','UNABLE_TO_VERIFY_LEAF_SIGNATURE','SELF_SIGNED_CERT_IN_CHAIN','ERR_TLS_CERT_ALTNAME_INVALID'].includes(code))return 'tls';
+        return 'configuration-or-connection';
       }
     })();
   }
@@ -39,8 +44,8 @@ export default async function handler(req,res) {
     process.env.VERCEL_ENV==='preview' && process.env.VERCEL_GIT_COMMIT_REF==='serverless-preview-stage-1' &&
     process.env.CAMPUSHUB_SERVERLESS_ENABLED==='1' && process.env.CAMPUSHUB_PREVIEW_DB_CHECK==='1' &&
     typeof process.env.CAMPUSHUB_PREVIEW_KEY==='string' && process.env.CAMPUSHUB_PREVIEW_KEY.length>=32) {
-    const ok=await previewDbCheck();
-    return res.status(ok?200:503).json({status:ok?'UP':'UNAVAILABLE',mode:'preview-db-check'});
+    const result=await previewDbCheck();
+    return res.status(result==='UP'?200:503).json({status:result==='UP'?'UP':'UNAVAILABLE',mode:'preview-db-check',category:result});
   }
   if (!previewAllowed(process.env,req.headers['x-campushub-preview-key'])) return res.status(404).json({message:'Not found'});
   try {
