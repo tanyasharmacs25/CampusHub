@@ -257,3 +257,22 @@ test('push validation rejects unsafe hosts and invalid encryption keys; owner ca
   const limited=async sql=>sql.includes('FROM users')?[user]:sql.includes('COUNT(*)')?[{total:5}]:[];
   assert.equal((await notificationCall('POST','push/subscriptions',b,limited)).status,429);
 });
+
+import {clientAddress,reserveAuthAttempt} from '../frontend/api/_rate-limit.mjs';
+test('distributed auth rate counters limit account across addresses and reset after the window',async()=>{
+  const map=new Map();
+  const q=async(sql,p)=>{
+    if(sql.startsWith('INSERT')){if(!map.has(p[0]))map.set(p[0],{window_start:p[1],attempts:0});return {};}
+    if(sql.startsWith('SELECT'))return [map.get(p[0])];
+    map.set(p[2],{window_start:p[0],attempts:p[1]});return {};
+  };
+  const tx=async fn=>fn(q);
+  assert.equal(clientAddress('203.0.113.1'),'203.0.113.1');
+  assert.equal(clientAddress('2001:0db8:0:0:0:0:0:1'),'[2001:db8::1]');
+  assert.equal(clientAddress('203.0.113.1, 127.0.0.1'),null);
+  const attempt=(ip,n=now)=>reserveAuthAttempt({path:'/auth/login',email:user.email,ip,key,transaction:tx,now:n});
+  for(let i=0;i<10;i++)assert.equal(await attempt('203.0.113.1'),true);
+  assert.equal(await attempt('203.0.113.2'),false);
+  assert.equal(await attempt('203.0.113.1',now+900),true);
+  assert.ok([...map.keys()].every(x=>/^[0-9a-f]{64}$/.test(x)));
+});

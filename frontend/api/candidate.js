@@ -1,3 +1,4 @@
+import {clientAddress,reserveAuthAttempt} from './_rate-limit.mjs';
 import {brevoMailer} from './_account.mjs';
 import mysql from 'mysql2/promise';
 import bcrypt from 'bcryptjs';
@@ -17,11 +18,7 @@ export default async function handler(req,res) {
     if (['POST','PUT'].includes(req.method) && ((path!=='/notifications/email-verification/send'&&!req.headers['content-type']?.startsWith('application/json')) ||
       Number(req.headers['content-length'] || 0) > (path.startsWith('/auth/')?4096:1200000) ||
       Buffer.byteLength(JSON.stringify(req.body??null)) > (path.startsWith('/auth/')?4096:1200000))) return res.status(400).json({message:'Invalid request'});
-    const result = await route({method:req.method,path,body:req.body,authorization:req.headers.authorization,version:req.query.version}, {
-      key,compare:bcrypt.compare,query:async(sql,values)=>(await pool.execute({sql,timeout:5000},values))[0],
-      writes:process.env.CAMPUSHUB_PREVIEW_WRITES==='1',
-      emailWrites:process.env.CAMPUSHUB_PREVIEW_EMAIL_WRITES==='1',env:process.env,hash:value=>bcrypt.hash(value,10),mail:brevoMailer(process.env),
-      transaction:async fn=>{
+    const transaction=async fn=>{
         const connection=await pool.getConnection();
         try {
           await connection.beginTransaction();
@@ -32,7 +29,19 @@ export default async function handler(req,res) {
           try { await connection.rollback(); } catch { connection.destroy(); }
           throw e;
         } finally { connection.release(); }
+      };
+    if(req.method==='POST'&&path.startsWith('/auth/')){
+      const ip=clientAddress(req.headers['x-vercel-forwarded-for']);
+      if(!ip)return res.status(503).json({message:'Preview source unavailable'});
+      if(!await reserveAuthAttempt({path,email:req.body?.email,ip,key,transaction})){
+        res.setHeader('Retry-After','900');return res.status(429).json({message:'Too many attempts. Try again later.'});
       }
+    }
+    const result = await route({method:req.method,path,body:req.body,authorization:req.headers.authorization,version:req.query.version}, {
+      key,compare:bcrypt.compare,query:async(sql,values)=>(await pool.execute({sql,timeout:5000},values))[0],
+      writes:process.env.CAMPUSHUB_PREVIEW_WRITES==='1',
+      emailWrites:process.env.CAMPUSHUB_PREVIEW_EMAIL_WRITES==='1',env:process.env,hash:value=>bcrypt.hash(value,10),mail:brevoMailer(process.env),
+      transaction
     });
     if(result.status===204)return res.status(204).end();
     return res.status(result.status).json(result.data);

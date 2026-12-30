@@ -4,7 +4,9 @@ on:
     paths:
       - 'frontend/api/**'
       - 'frontend/package*.json'
-      - 'tests/serverless-preview.mjs'
+      - 'tests/serverless-*.mjs'
+      - 'tests/serverless-schema.sql'
+      - 'database/05-serverless-auth-limits.sql'
       - '.github/workflows/serverless-preview.yml'
 permissions:
   contents: read
@@ -21,3 +23,24 @@ jobs:
       - run: npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
       - run: node --test tests/serverless-preview.mjs
       - run: npm audit --prefix frontend --omit=dev --audit-level=moderate
+
+  tidb-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+      - name: Start disposable TiDB
+        run: docker run -d --name campushub-test-tidb -p 127.0.0.1:4000:4000 --entrypoint /tidb-server pingcap/tidb:v8.5.4 --store=unistore --path=/tmp/tidb --host=0.0.0.0
+      - name: Exercise actual SQL using synthetic data
+        env:
+          CAMPUSHUB_DISPOSABLE_TIDB: '1'
+        run: node --test tests/serverless-tidb-integration.mjs
+      - name: Stop disposable database
+        if: always()
+        run: docker rm -f campushub-test-tidb || true
