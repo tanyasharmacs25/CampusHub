@@ -157,11 +157,13 @@ Apply the additive `database/04-password-recovery.sql` migration before deployin
 - HTTPS email and recurring delivery require a host that permits outbound HTTPS and is reliably running. A provider's successful HTTP response does not prove delivery to the recipient. Do not publish an OTP-dependent registration flow until mail is verified.
 - Back up the target database and review `database/01-*.sql`, `02-*.sql`, `03-*.sql`, and `04-*.sql` against its existing schema in a staging database. The 02 migration uses TiDB syntax; the 03 script is a candidate based on the current entity mappings. No script is automatically run.
 - Once migrations are verified, set `CAMPUSHUB_SCHEMA_MODE=validate` to verify the schema without automatic schema updates. Default remains `update` for the existing local development workflow.
-- On a slow initial connection, the frontend checks health only while the user is signing in or registering, and does not resubmit the authentication POST.
+- The frontend checks backend readiness on page load and before authentication requests. During a free-tier cold start it displays connection progress and waits for up to 150 seconds, with a manual retry available. It never automatically resubmits an authentication POST.
 
 ### Automated testing
 
 Run `mvn clean verify` from `backend/`. The integration suite uses an isolated in-memory H2 database, a generated test signing key, and mocked email; no production credentials are necessary. GitHub Actions tests the backend with H2 and a disposable MySQL database and validates frontend JavaScript syntax. The browser smoke suite uses synthetic fixture data and intercepted API requests, never a live account. It checks eight views at 1440, 768 and 390px, sign-in and recovery UI, task filtering, board view and creation, theme switching and notification settings. Its CI job produces demo screenshots as a downloadable workflow artifact.
+
+Run `node tests/backend-readiness.cjs` to test loading responses, timeout/retry behavior and authentication request ordering without a live backend.
 
 Run the browser suite locally with `npm install --no-save --no-package-lock playwright@1.62.1`, `npx playwright install chromium`, and `node tests/frontend-smoke.cjs`. Set `SCREENSHOTS=1` to capture demo screenshots.
 

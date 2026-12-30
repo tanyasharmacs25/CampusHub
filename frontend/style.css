@@ -3043,3 +3043,36 @@ body.dark-theme .notification-message.notification-error { color: #ffb4ab; }
 .push-device-actions button { white-space: normal; min-height: 40px; }
 .push-device-panel .notification-message { margin-top: 8px; min-height: 0; }
 .push-device-panel .notification-message:empty { display: none; }
+
+
+/* Bounded server readiness indicator on the authentication screen. */
+.backend-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 10px;
+    margin: 18px 0;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg);
+    text-align: left;
+}
+.backend-status[hidden], .backend-retry[hidden] { display: none !important; }
+.backend-status-copy { flex: 1; min-width: 0; }
+.backend-status-copy strong { display: block; color: var(--text); font-size: 12px; line-height: 1.4; }
+.backend-status-copy span { display: block; color: var(--muted); font-size: 11px; line-height: 1.5; margin-top: 4px; }
+.backend-indicator {
+    width: 13px; height: 13px; margin-top: 3px;
+    flex: 0 0 13px; border: 2px solid var(--border);
+    border-top-color: var(--primary); border-radius: 50%;
+    animation: backend-spin .9s linear infinite;
+}
+.backend-status[data-state="ready"] .backend-indicator { background: #15803d; border-color: #15803d; animation: none; }
+.backend-status[data-state="unavailable"] .backend-indicator,
+.backend-status[data-state="configuration"] .backend-indicator {
+    background: #d97706; border-color: #d97706; animation: none;
+}
+.backend-retry { flex-basis: 100%; text-align: left; padding-left: 23px; }
+@keyframes backend-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .backend-indicator { animation: none; } }
