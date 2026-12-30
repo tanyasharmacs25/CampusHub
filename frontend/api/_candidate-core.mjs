@@ -1,3 +1,4 @@
+import {workspace,workspaceRoute} from './_workspace.mjs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const b64 = value => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -55,7 +56,13 @@ const n = value => {
   if (!Number.isSafeInteger(converted)) throw Error('Invalid numeric ID');
   return converted;
 };
-const time = value => value == null ? null : new Date(value.replace(' ','T') + 'Z').toISOString();
+const time = value => {
+  if(value==null)return null;
+  const match=/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?$/.exec(value);
+  if(!match)throw Error('Invalid stored timestamp');
+  const fraction=(match[3]??'').padEnd(6,'0');
+  return match[1]+'T'+match[2]+(fraction==='000000'?'':'.'+(fraction.endsWith('000')?fraction.slice(0,3):fraction))+'Z';
+};
 const task = row => ({id:n(row.id),name:row.name,completed:!!row.completed,priority:row.priority,
   category:row.category??'',dueDate:row.due_date??'',inProgress:!row.completed&&!!row.in_progress,
   createdAt:time(row.created_at),completedAt:row.completed?time(row.completed_at):null,
@@ -63,7 +70,7 @@ const task = row => ({id:n(row.id),name:row.name,completed:!!row.completed,prior
 const session = row => ({id:n(row.id),subject:row.subject,date:row.date,time:row.time,duration:n(row.duration),completed:!!row.completed});
 const userQuery = 'SELECT id, name, email, password FROM users WHERE email = ? LIMIT 1';
 const dummyHash = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
-export async function route({method,path,body,authorization}, {query,compare,key,now}) {
+export async function route({method,path,body,authorization,version}, {query,compare,key,now,transaction,writes=false}) {
   if (method === 'GET' && path === '/health') {
     await query('SELECT 1',[]);
     return response(200,{status:'UP',mode:'preview'});
@@ -78,12 +85,13 @@ export async function route({method,path,body,authorization}, {query,compare,key
     if (!user || !matched) return unauthorized();
     return response(200,{id:n(user.id),name:user.name,email:user.email,token:issueToken(key,user,now)});
   }
-  if (method !== 'GET' || !['/tasks','/sessions','/notes','/notes/library','/tasks/sync-version'].includes(path))
+  if (!workspaceRoute(method,path) && (method !== 'GET' || !['/tasks','/sessions','/notes','/notes/library','/tasks/sync-version'].includes(path)))
     return response(404,{message:'Not implemented in preview'});
   const claims = readToken(key,authorization?.startsWith('Bearer ') ? authorization.slice(7):null,now);
   if (!claims) return response(401,{message:'Unauthorized'});
   const [user] = await query(userQuery,[claims.sub]);
   if (!validCredential(key,claims,user)) return response(401,{message:'Unauthorized'});
+  if (workspaceRoute(method,path)) return workspace({method,path,body,version},{query,transaction,user:user.id,task,session,writes});
   if (path === '/tasks/sync-version') return response(200,{version:2});
   if (path === '/tasks') return response(200,(await query(
     'SELECT id,name,completed,priority,category,due_date,in_progress,created_at,completed_at,metadata_migrated,task_version FROM tasks WHERE user_id = ? ORDER BY id ASC',[user.id])).map(task));
