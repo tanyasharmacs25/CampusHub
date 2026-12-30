@@ -7,7 +7,7 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname,'../frontend/script.js'),'utf8');
 const code = source.slice(source.indexOf('    function renderBackendStatus()'), source.indexOf('    const apiRequest ='));
 assert.ok(code.includes('async function request('));
-function fixture(respond, warmup=150000){
+function fixture(respond, warmup=240000){
   const nodes = {};
   const $ = id => nodes[id] ??= {hidden:false,disabled:false,dataset:{},textContent:'',addEventListener(){}};
   let now=1000000;
@@ -56,4 +56,15 @@ const html=()=>({ok:true,status:200,headers:{get:()=> 'text/html'},json:async()=
  await assert.rejects(d.ctx.request('/auth/login','POST',{},false),e=>e.status===401);
  assert.equal(d.calls.filter(x=>x.method==='POST').length,1);
  console.log('PASS: rejected credentials are not retried');
+ // Forty-five transient gateway responses simulate a startup over the old
+ // 150-second budget. A health failure must never cause an early auth POST.
+ let healthProbes=0;
+ const e=fixture(url=>url.endsWith('/health')? (++healthProbes<=45 ? json({},502) : json({status:'UP'})) : json({id:1}));
+ await e.ctx.request('/auth/login','POST',{},false);
+ assert.equal(healthProbes,46);
+ assert.equal(e.calls.filter(x=>x.method==='POST').length,1);
+ assert.equal(e.calls.at(-1).method,'POST');
+ assert.equal(e.nodes.backendStatus.dataset.state,'ready');
+ console.log('PASS: prolonged 502 cold start recovers beyond previous timeout');
+
 })().catch(e=>{console.error(e);process.exitCode=1;});
