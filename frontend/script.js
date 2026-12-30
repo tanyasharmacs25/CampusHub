@@ -78,7 +78,7 @@ document.addEventListener("DOMContentLoaded", () => {
     let backendState = "checking";
     const backendStatus = $("backendStatus");
     const backendRetry = $("backendRetry");
-    const BACKEND_WARMUP_MS = 150000;
+    const BACKEND_WARMUP_MS = 240000;
     const BACKEND_READY_CACHE_MS = 15000;
     let operationTimer = null;
     let ending = false;
@@ -385,9 +385,9 @@ document.addEventListener("DOMContentLoaded", () => {
     // replay of authentication POSTs. A fresh check is made after idle time.
     function renderBackendStatus() {
         const labels = {
-            checking: ["Starting your workspace…", "The server may need a minute or two to wake up. You can enter your details while it connects."],
-            ready: ["Server ready", "You can sign in safely."],
-            unavailable: ["Server not ready yet", "Please retry the connection. Your account and saved data are unchanged."],
+            checking: ["Starting your workspace…", "Free hosting can take up to four minutes to start. You can enter your details while it connects."],
+            ready: ["Server ready", "The connection check succeeded. You can sign in now."],
+            unavailable: ["Server not ready yet", "The server is taking longer than expected. Select Retry connection to check again."],
             configuration: ["Server connection unavailable", "The health endpoint could not be reached. Check the backend configuration."]
         };
         const [title, detail] = labels[backendState];
@@ -485,6 +485,7 @@ document.addEventListener("DOMContentLoaded", () => {
     ) {
 
         const requestToken = token;
+        const readinessGated = !authenticated && method === "POST" && endpoint.startsWith("/auth/");
 
         if (authenticated && (!requestToken || ending)) {
             throw new Error("Sign in required.");
@@ -496,14 +497,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const timeout = setTimeout(
             () => controller.abort(),
-            180000
+            readinessGated ? BACKEND_WARMUP_MS + 45000 : 180000
         );
 
         try {
 
             // Share the initial readiness check with every authentication
             // action. Send each credential/OTP request at most once.
-            if (!authenticated && method === "POST" && endpoint.startsWith("/auth/")) {
+            if (readinessGated) {
                 if (backendState !== "ready" || Date.now() - backendReadyAt >= BACKEND_READY_CACHE_MS) {
                     $("authLoadingTitle").textContent = "Waiting for the server…";
                     setAuthMessage("The server is starting. Your request will be sent only when it is ready.");

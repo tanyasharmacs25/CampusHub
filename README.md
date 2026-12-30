@@ -157,7 +157,8 @@ Apply the additive `database/04-password-recovery.sql` migration before deployin
 - HTTPS email and recurring delivery require a host that permits outbound HTTPS and is reliably running. A provider's successful HTTP response does not prove delivery to the recipient. Do not publish an OTP-dependent registration flow until mail is verified.
 - Back up the target database and review `database/01-*.sql`, `02-*.sql`, `03-*.sql`, and `04-*.sql` against its existing schema in a staging database. The 02 migration uses TiDB syntax; the 03 script is a candidate based on the current entity mappings. No script is automatically run.
 - Once migrations are verified, set `CAMPUSHUB_SCHEMA_MODE=validate` to verify the schema without automatic schema updates. Default remains `update` for the existing local development workflow.
-- The frontend checks backend readiness on page load and before authentication requests. During a free-tier cold start it displays connection progress and waits for up to 150 seconds, with a manual retry available. It never automatically resubmits an authentication POST.
+- The frontend checks backend readiness on page load and before authentication requests. During a free-tier cold start it displays connection progress and waits for up to 240 seconds, with a manual retry available. It never automatically resubmits an authentication POST, and temporary 502 responses during startup are retried only for the health check.
+- The Docker runtime defaults to `-XX:TieredStopAtLevel=1` to reduce startup compilation overhead on constrained instances. This prioritizes startup over peak throughput and can be overridden with `JAVA_TOOL_OPTIONS`. HikariCP maintains one idle database connection and opens others on demand. Free Render hosting still sleeps after inactivity; no change guarantees instant wake-up.
 
 ### Automated testing
 

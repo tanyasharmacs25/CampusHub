@@ -17,4 +17,8 @@ USER 10001:10001
 
 EXPOSE 8080
 
+# Prefer faster JIT warm-up on constrained, low-traffic free instances.
+# Override JAVA_TOOL_OPTIONS at deployment time if sustained throughput matters.
+ENV JAVA_TOOL_OPTIONS="-XX:TieredStopAtLevel=1"
+
 ENTRYPOINT ["java", "-jar", "app.jar"]
