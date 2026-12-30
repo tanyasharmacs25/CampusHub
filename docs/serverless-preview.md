@@ -40,3 +40,5 @@ Free-host scheduling: keep the existing Java scheduler until a tested alternativ
 
 ## Dedicated preview instance
 A separate zero-spend MySQL-compatible Starter instance contains only the synthetic `campushub_preview` schema. Preview credentials belong only to its limited TLS-required app user. Existing production database firewall rules and routing remain unchanged. The opt-in `/api/candidate?route=/preview-db-check` returns a coarse connection status, not table contents or credentials. It is preview-branch-only and must be disabled after connection testing. No production data may be copied until integration, access-control, and migration/rollback tests pass.
+
+Connection smoke test: Vercel returned HTTP 200 / `UP` against all eleven empty preview tables. The diagnostic flag was then set to 0 for subsequent preview builds. This confirms network connectivity and SELECT permissions only; authenticated HTTP, writes, real email/push, migration integrity, and cold-start latency still need verification before cutover.
