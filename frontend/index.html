@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#7657e8">
     <title>CampusHub | Student Workspace</title>
-    <link rel="stylesheet" href="style.css?v=3.9">
+    <link rel="stylesheet" href="style.css?v=3.10">
 </head>
 <body>
 
@@ -38,6 +38,15 @@
             <p id="authDescription">
                 Sign in to your personal study workspace.
             </p>
+
+            <div id="backendStatus" class="backend-status" data-state="checking">
+                <span class="backend-indicator" aria-hidden="true"></span>
+                <div class="backend-status-copy" role="status" aria-live="polite" aria-atomic="true">
+                    <strong id="backendStatusTitle">Starting your workspace…</strong>
+                    <span id="backendStatusDetail">The server may need a minute or two to wake up.</span>
+                </div>
+                <button id="backendRetry" type="button" class="auth-link backend-retry" hidden>Retry connection</button>
+            </div>
 
             <!-- LOGIN FORM -->
 
@@ -1398,7 +1407,7 @@
 
     </div>
 
-    <script src="script.js?v=3.9.1"></script>
+    <script src="script.js?v=3.10"></script>
 
 </body>
 </html>

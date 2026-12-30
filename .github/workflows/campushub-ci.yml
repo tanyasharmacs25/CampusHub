@@ -25,6 +25,8 @@ jobs:
         run: |
           node --check frontend/script.js
           node --check frontend/campushub-sw.js
+      - name: Test backend readiness and authentication retry behavior
+        run: node tests/backend-readiness.cjs
   mysql-test:
     runs-on: ubuntu-latest
     timeout-minutes: 15

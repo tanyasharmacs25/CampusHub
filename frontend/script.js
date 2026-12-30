@@ -6,15 +6,6 @@ document.addEventListener("DOMContentLoaded", () => {
         ? "http://localhost:8080/api"
         : "https://campushub-backend-r6so.onrender.com/api";
 
-    // Warm the backend once when the website opens.
-    if (API.startsWith("https://")) {
-        fetch(API + "/health", {
-            cache: "no-store",
-            credentials: "omit"
-        }).catch(() => {});
-    }
-
-
     const sidebar = $("sidebar");
     const menuToggle = $("menuToggle");
     const sidebarClose = $("sidebarClose");
@@ -82,6 +73,13 @@ document.addEventListener("DOMContentLoaded", () => {
     let sessionTimer = null;
     let authBusy = false;
     let authSlowTimer = null;
+    let backendCheck = null;
+    let backendReadyAt = 0;
+    let backendState = "checking";
+    const backendStatus = $("backendStatus");
+    const backendRetry = $("backendRetry");
+    const BACKEND_WARMUP_MS = 150000;
+    const BACKEND_READY_CACHE_MS = 15000;
     let operationTimer = null;
     let ending = false;
     let mutationBusy = false;
@@ -171,6 +169,7 @@ document.addEventListener("DOMContentLoaded", () => {
         currentUser = saved.user;
         try {
             // The server still validates the token for every protected request.
+            await ensureBackendReady();
             await loadApplicationData();
             if (!ending) showWorkspace();
         } catch (error) {
@@ -305,6 +304,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }, 10000);
         }
         updateOtpCountdown();
+        renderBackendStatus();
     }
 
     // Only show a workspace loading indicator for non-instant mutations.
@@ -381,17 +381,44 @@ document.addEventListener("DOMContentLoaded", () => {
     // AUTHENTICATED API REQUESTS
     // =========================================
 
-    // Check readiness only during an explicit sign-in/registration action.
-    // Do not replay a POST or keep the backend awake when no user is active.
-    async function waitForBackend(signal) {
-        if (!API.startsWith("https://")) return;
+    // One bounded, shared readiness check. No permanent keep-alive and no
+    // replay of authentication POSTs. A fresh check is made after idle time.
+    function renderBackendStatus() {
+        const labels = {
+            checking: ["Starting your workspace…", "The server may need a minute or two to wake up. You can enter your details while it connects."],
+            ready: ["Server ready", "You can sign in safely."],
+            unavailable: ["Server not ready yet", "Please retry the connection. Your account and saved data are unchanged."],
+            configuration: ["Server connection unavailable", "The health endpoint could not be reached. Check the backend configuration."]
+        };
+        const [title, detail] = labels[backendState];
+        backendStatus.dataset.state = backendState;
+        $("backendStatusTitle").textContent = title;
+        $("backendStatusDetail").textContent = detail;
+        backendRetry.hidden = backendState !== "unavailable" && backendState !== "configuration";
+        backendRetry.disabled = authBusy;
+        backendStatus.hidden = authBusy || authScreen.hidden;
+    }
 
-        const deadline = Date.now() + 90000;
+    function setBackendState(state) {
+        if (backendState === state) return;
+        backendState = state;
+        renderBackendStatus();
+    }
+
+    function backendUnavailable(message, configuration = false) {
+        const error = new Error(message);
+        error.backendNotReady = true;
+        error.backendConfiguration = configuration;
+        return error;
+    }
+
+    async function probeBackend(signal) {
+        const deadline = Date.now() + BACKEND_WARMUP_MS;
         while (!signal.aborted && Date.now() < deadline) {
             const probe = new AbortController();
-            const abortProbe = () => probe.abort();
-            signal.addEventListener("abort", abortProbe, { once: true });
-            const timeout = setTimeout(abortProbe, Math.min(15000, deadline - Date.now()));
+            const abort = () => probe.abort();
+            signal.addEventListener("abort", abort, { once: true });
+            const timeout = setTimeout(abort, Math.min(15000, Math.max(1, deadline - Date.now())));
             try {
                 const response = await fetch(API + "/health", {
                     cache: "no-store",
@@ -399,28 +426,56 @@ document.addEventListener("DOMContentLoaded", () => {
                     headers: { Accept: "application/json" },
                     signal: probe.signal
                 });
+                // A Render loading page can be HTML with status 200;
+                // do not confuse it with the application's health JSON.
                 if (response.ok && (response.headers.get("content-type") || "").includes("application/json")) {
-                    const status = await response.json();
-                    if (status?.status === "UP") return;
+                    const data = await response.json();
+                    if (data?.status === "UP") return;
                 }
                 if ([401, 403, 404].includes(response.status)) {
-                    const error = new Error("Backend health endpoint unavailable.");
-                    error.backendConfiguration = true;
-                    throw error;
+                    throw backendUnavailable("Backend health endpoint unavailable.", true);
                 }
             } catch (error) {
                 if (error.backendConfiguration) throw error;
                 if (signal.aborted) throw new DOMException("Request aborted", "AbortError");
             } finally {
                 clearTimeout(timeout);
-                signal.removeEventListener("abort", abortProbe);
+                signal.removeEventListener("abort", abort);
             }
-            if (!signal.aborted && Date.now() < deadline) {
-                await new Promise(resolve => setTimeout(resolve, Math.min(3000, deadline - Date.now())));
-            }
+            const delay = Math.min(4000, Math.max(0, deadline - Date.now()));
+            if (!signal.aborted && delay) await new Promise(resolve => setTimeout(resolve, delay));
         }
-        throw new Error("The backend is not ready yet. Please try again shortly.");
+        if (signal.aborted) throw new DOMException("Request aborted", "AbortError");
+        throw backendUnavailable("The backend is still waking up. Please retry the connection.");
     }
+
+    function ensureBackendReady(force = false) {
+        if (backendCheck) return backendCheck;
+        if (!force && backendReadyAt && Date.now() - backendReadyAt < BACKEND_READY_CACHE_MS) return Promise.resolve();
+
+        backendReadyAt = 0;
+        setBackendState("checking");
+        const controller = new AbortController();
+        pendingRequests.add(controller);
+        backendCheck = probeBackend(controller.signal)
+            .then(() => {
+                backendReadyAt = Date.now();
+                setBackendState("ready");
+            })
+            .catch(error => {
+                setBackendState(error.backendConfiguration ? "configuration" : "unavailable");
+                throw error;
+            })
+            .finally(() => {
+                pendingRequests.delete(controller);
+                backendCheck = null;
+            });
+        return backendCheck;
+    }
+
+    backendRetry.addEventListener("click", () => {
+        if (!authBusy) ensureBackendReady(true).catch(() => {});
+    });
 
     async function request(
         endpoint,
@@ -446,11 +501,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
         try {
 
-            // Wait before sending credentials; a cold-start interstitial is
-            // not a successful API response. Never retry the actual POST.
-            if (!authenticated && method === "POST" &&
-                (endpoint === "/auth/login" || endpoint === "/auth/register")) {
-                await waitForBackend(controller.signal);
+            // Share the initial readiness check with every authentication
+            // action. Send each credential/OTP request at most once.
+            if (!authenticated && method === "POST" && endpoint.startsWith("/auth/")) {
+                if (backendState !== "ready" || Date.now() - backendReadyAt >= BACKEND_READY_CACHE_MS) {
+                    $("authLoadingTitle").textContent = "Waiting for the server…";
+                    setAuthMessage("The server is starting. Your request will be sent only when it is ready.");
+                }
+                await ensureBackendReady();
+                if (controller.signal.aborted) throw new DOMException("Request aborted", "AbortError");
+                $("authLoadingTitle").textContent = "Connecting to CampusHub…";
             }
 
             const headers = {
@@ -937,7 +997,9 @@ document.addEventListener("DOMContentLoaded", () => {
                     ? "Incorrect email or password."
                     : error.backendConfiguration
                         ? "The backend health endpoint is unavailable. Check the deployment configuration."
-                        : error.status === 429
+                        : error.backendNotReady
+                            ? "The server is still waking up. Select Retry connection, then sign in once it is ready."
+                            : error.status === 429
                             ? "Too many attempts. Wait before trying again."
                             : "Unable to sign in or load your data. Check that the backend is running and try again.",
                 true
@@ -5397,6 +5459,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
     } catch {}
 
+    renderBackendStatus();
+    ensureBackendReady().catch(() => {});
     restoreSession();
 
 });
