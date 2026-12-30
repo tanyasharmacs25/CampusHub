@@ -1,0 +1,9 @@
+{
+  "name": "campushub-serverless-preview",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "bcryptjs": "3.0.3",
+    "mysql2": "3.27.0"
+  }
+}

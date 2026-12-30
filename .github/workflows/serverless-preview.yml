@@ -1,0 +1,23 @@
+name: Serverless preview tests
+on:
+  pull_request:
+    paths:
+      - 'frontend/api/**'
+      - 'frontend/package*.json'
+      - 'tests/serverless-preview.mjs'
+      - '.github/workflows/serverless-preview.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+      - run: node --test tests/serverless-preview.mjs
+      - run: npm audit --prefix frontend --omit=dev --audit-level=moderate
