@@ -14,11 +14,15 @@ async function previewDbCheck() {
   if (!dbCheck || Date.now() >= dbCheckUntil) {
     dbCheckUntil=Date.now()+60000;
     dbCheck=(async()=>{
+      let phase='configuration';
       try {
         const options=databaseOptions(process.env);
         if(options.database!=='campushub_preview')return 'configuration';
         signingKey(process.env.JWT_SECRET);
+        phase='connection';
         pool ??= mysql.createPool(options);
+        await pool.query({sql:'SELECT 1',timeout:5000});
+        phase='schema';
         for(const table of ['users','tasks','study_sessions','notes','note_libraries','email_otps','password_resets','notification_preferences','notification_email_challenges','browser_push_subscriptions','serverless_auth_limits']) {
           await pool.query({sql:'SELECT 1 FROM '+table+' LIMIT 1',timeout:5000});
         }
@@ -27,11 +31,16 @@ async function previewDbCheck() {
         const known=['ETIMEDOUT','ECONNREFUSED','ENOTFOUND','EAI_AGAIN','ECONNRESET','ER_ACCESS_DENIED_ERROR','ER_DBACCESS_DENIED_ERROR','ER_BAD_DB_ERROR','ER_NO_SUCH_TABLE','ER_TABLEACCESS_DENIED_ERROR','PROTOCOL_CONNECTION_LOST','HANDSHAKE_SSL_ERROR','CERT_HAS_EXPIRED','UNABLE_TO_VERIFY_LEAF_SIGNATURE','SELF_SIGNED_CERT_IN_CHAIN','ERR_TLS_CERT_ALTNAME_INVALID','PROTOCOL_SEQUENCE_TIMEOUT','ER_NOT_SUPPORTED_AUTH_MODE'];
         console.warn('CampusHub preview database check:',known.includes(error?.code)?error.code:'OTHER');
         const code=error?.code;
+        const message=String(error?.message??'');
+        if(/ip.+(?:not allowed|not in|deny|denied|allowlist|whitelist)|not.+(?:allowed|whitelist|allowlist).+ip|access denied for ip/i.test(message))return 'network-allowlist';
+        if(/certificate|ssl|tls/i.test(message))return 'tls';
+        if(/access denied|authentication failed|password/i.test(message))return 'authentication';
+        if(/timeout|timed out|connect ECONN|socket hang up/i.test(message))return 'network';
         if(['ETIMEDOUT','ECONNREFUSED','ENOTFOUND','EAI_AGAIN','ECONNRESET','PROTOCOL_CONNECTION_LOST','PROTOCOL_SEQUENCE_TIMEOUT'].includes(code))return 'network';
         if(['ER_ACCESS_DENIED_ERROR','ER_DBACCESS_DENIED_ERROR','ER_NOT_SUPPORTED_AUTH_MODE'].includes(code))return 'authentication';
         if(['ER_BAD_DB_ERROR','ER_NO_SUCH_TABLE','ER_TABLEACCESS_DENIED_ERROR'].includes(code))return 'schema';
         if(['HANDSHAKE_SSL_ERROR','CERT_HAS_EXPIRED','UNABLE_TO_VERIFY_LEAF_SIGNATURE','SELF_SIGNED_CERT_IN_CHAIN','ERR_TLS_CERT_ALTNAME_INVALID'].includes(code))return 'tls';
-        return 'configuration-or-connection';
+        return phase==='configuration'?'configuration-invalid':phase==='schema'?'schema-query-failed':'connection-other';
       }
     })();
   }
