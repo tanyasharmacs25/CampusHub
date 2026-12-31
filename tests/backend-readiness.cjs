@@ -13,7 +13,7 @@ function fixture(respond, warmup=240000){
   let now=1000000;
   const calls=[];
   const ctx = vm.createContext({
-    $, console, AbortController, DOMException, Error, Promise,
+    $, console, AbortController, DOMException, Error, Promise, URLSearchParams, SERVERLESS:false,
     Date: {now:()=>now},
     setTimeout: (fn,ms)=>ms<=4000 ? setTimeout(()=>{now+=ms;fn()},0) : setTimeout(fn,ms),
     clearTimeout,
@@ -66,5 +66,13 @@ const html=()=>({ok:true,status:200,headers:{get:()=> 'text/html'},json:async()=
  assert.equal(e.calls.at(-1).method,'POST');
  assert.equal(e.nodes.backendStatus.dataset.state,'ready');
  console.log('PASS: prolonged 502 cold start recovers beyond previous timeout');
+ const f=fixture(()=>json({status:'UP'}));
+ f.ctx.SERVERLESS=true;
+ const routed = new URL(f.ctx.apiEndpoint('/tasks/42?version=5'), 'https://campushub.example');
+ assert.equal(routed.pathname,'/api/candidate');
+ assert.equal(routed.searchParams.get('route'),'/tasks/42');
+ assert.equal(routed.searchParams.get('version'),'5');
+ assert.equal(f.ctx.apiEndpoint('/health'),'/api/candidate?route=%2Fhealth');
+ console.log('PASS: hosted requests use same-origin serverless routes; query versions preserved');
 
 })().catch(e=>{console.error(e);process.exitCode=1;});

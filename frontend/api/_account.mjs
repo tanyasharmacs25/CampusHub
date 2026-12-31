@@ -11,7 +11,7 @@ export function millis(value){
 }
 export const otp=()=>String(randomInt(1000000)).padStart(6,'0');
 const passwordOK=p=>typeof p==='string'&&p.trim()&&p.length>=8&&p.length<=72&&Buffer.byteLength(p)<=72;
-export const allowedRecipient=(env,email)=>!!email&&emailAddress(env.CAMPUSHUB_PREVIEW_EMAIL_RECIPIENT)===email;
+export const allowedRecipient=(env,email)=>!!email&&(env.VERCEL_ENV==='production'&&env.CAMPUSHUB_PRODUCTION_READY==='1'&&env.CAMPUSHUB_SERVERLESS_ENABLED==='1'&&emailAddress(email)===email||emailAddress(env.CAMPUSHUB_PREVIEW_EMAIL_RECIPIENT)===email);
 export const authRoute=(method,path)=>method==='POST'&&['/auth/register','/auth/resend-otp','/auth/verify-otp','/auth/forgot-password','/auth/reset-password'].includes(path);
 const forgotResponse=()=>message(200,'If an account exists and delivery is available, a reset code will be sent.');
 const invalidReset=()=>message(400,'Invalid or expired reset code');

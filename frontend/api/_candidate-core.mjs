@@ -47,9 +47,9 @@ export function databaseOptions(env) {
   if (url.protocol !== 'mysql:' || !url.hostname || !url.pathname.slice(1) || url.username || url.password ||
       !env.DB_USERNAME || !env.DB_PASSWORD) throw Error('Invalid database settings');
   return {host:url.hostname,port:Number(url.port||3306),database:decodeURIComponent(url.pathname.slice(1)),
-    user:env.DB_USERNAME,password:env.DB_PASSWORD,ssl:{rejectUnauthorized:true,minVersion:'TLSv1.2'},
+    user:env.DB_USERNAME,password:env.DB_PASSWORD,ssl:{rejectUnauthorized:true,verifyIdentity:true,minVersion:'TLSv1.2'},
     timezone:'Z',dateStrings:true,supportBigNumbers:true,bigNumberStrings:true,
-    connectionLimit:2,waitForConnections:false,connectTimeout:5000,enableKeepAlive:true};
+    connectionLimit:5,waitForConnections:true,queueLimit:15,connectTimeout:5000,enableKeepAlive:true};
 }
 const response = (status, data) => ({status,data});
 const unauthorized = () => response(401,{message:'Invalid email or password'});
@@ -75,7 +75,7 @@ const dummyHash = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy'
 export async function route({method,path,body,authorization,version}, {query,compare,key,now,transaction,writes=false,emailWrites=false,env={},hash,mail}) {
   if (method === 'GET' && path === '/health') {
     await query('SELECT 1',[]);
-    return response(200,{status:'UP',mode:'preview'});
+    return response(200,{status:'UP',mode:productionAllowed(env)?'serverless':'preview'});
   }
   if (method === 'POST' && path === '/auth/login') {
     if (!body || typeof body.email !== 'string' || typeof body.password !== 'string' || !body.password.trim() ||
@@ -112,4 +112,11 @@ export function previewAllowed(env, provided) {
   return env.VERCEL_ENV === 'preview' && env.CAMPUSHUB_SERVERLESS_ENABLED === '1' &&
       typeof env.CAMPUSHUB_PREVIEW_KEY === 'string' && env.CAMPUSHUB_PREVIEW_KEY.length >= 32 &&
       equals(provided,env.CAMPUSHUB_PREVIEW_KEY);
+}
+
+// Production activation is independent of the preview key and opt-in flags.
+export function productionAllowed(env) {
+  if (env.VERCEL_ENV !== 'production' || env.CAMPUSHUB_SERVERLESS_ENABLED !== '1' ||
+      env.CAMPUSHUB_PRODUCTION_READY !== '1') return false;
+  try { return databaseOptions(env).database === 'campushub'; } catch { return false; }
 }

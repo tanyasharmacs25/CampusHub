@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { route, signingKey, issueToken, readToken, validCredential, previewAllowed, databaseOptions } from '../frontend/api/_candidate-core.mjs';
+import { route, signingKey, issueToken, readToken, validCredential, previewAllowed, productionAllowed, databaseOptions } from '../frontend/api/_candidate-core.mjs';
 const key = Buffer.alloc(64, 42);
 const user={id:'17',name:'Test A',email:'a@example.test',password:'synthetic-hash'};
 const now=1700000000;
@@ -34,6 +34,7 @@ test('database connection always verifies TLS',()=>{
   assert.equal(o.database,'campushub');
   assert.equal(o.port,4000);
   assert.equal(o.ssl.rejectUnauthorized,true);
+  assert.equal(o.ssl.verifyIdentity,true);
   assert.throws(()=>databaseOptions({DB_URL:'http://example.test/db'}));
 });
 const calls=[];
@@ -275,4 +276,13 @@ test('distributed auth rate counters limit account across addresses and reset af
   assert.equal(await attempt('203.0.113.2'),false);
   assert.equal(await attempt('203.0.113.1',now+900),true);
   assert.ok([...map.keys()].every(x=>/^[0-9a-f]{64}$/.test(x)));
+});
+
+test('production activation requires the separate enable flag and real schema',()=>{
+  const config={VERCEL_ENV:'production',CAMPUSHUB_SERVERLESS_ENABLED:'1',CAMPUSHUB_PRODUCTION_READY:'1',
+    DB_URL:'mysql://example.test:4000/campushub',DB_USERNAME:'production',DB_PASSWORD:'synthetic'};
+  assert.equal(productionAllowed(config), true);
+  assert.equal(productionAllowed({...config,VERCEL_ENV:'preview'}), false);
+  assert.equal(productionAllowed({...config,CAMPUSHUB_PRODUCTION_READY:'0'}), false);
+  assert.equal(productionAllowed({...config,DB_URL:'mysql://example.test:4000/campushub_preview'}), false);
 });

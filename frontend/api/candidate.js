@@ -2,7 +2,7 @@ import {clientAddress,reserveAuthAttempt} from './_rate-limit.mjs';
 import {brevoMailer} from './_account.mjs';
 import mysql from 'mysql2/promise';
 import bcrypt from 'bcryptjs';
-import {databaseOptions, signingKey, route, previewAllowed} from './_candidate-core.mjs';
+import {databaseOptions, signingKey, route, previewAllowed, productionAllowed} from './_candidate-core.mjs';
 
 let pool;
 let key;
@@ -56,10 +56,13 @@ export default async function handler(req,res) {
     const result=await previewDbCheck();
     return res.status(result==='UP'?200:503).json({status:result==='UP'?'UP':'UNAVAILABLE',mode:'preview-db-check',category:result});
   }
-  if (!previewAllowed(process.env,req.headers['x-campushub-preview-key'])) return res.status(404).json({message:'Not found'});
+  const production=productionAllowed(process.env);
+  if (!production && !previewAllowed(process.env,req.headers['x-campushub-preview-key'])) return res.status(404).json({message:'Not found'});
   try {
     key ??= signingKey(process.env.JWT_SECRET);
-    pool ??= mysql.createPool(databaseOptions(process.env));
+    const options=databaseOptions(process.env);
+    if (options.database !== (production?'campushub':'campushub_preview')) return res.status(503).json({message:'Service configuration unavailable'});
+    pool ??= mysql.createPool(options);
     const path = req.query.route;
     if (typeof path !== 'string') return res.status(400).json({message:'Route required'});
     if (['POST','PUT'].includes(req.method) && ((path!=='/notifications/email-verification/send'&&!req.headers['content-type']?.startsWith('application/json')) ||
@@ -79,21 +82,21 @@ export default async function handler(req,res) {
       };
     if(req.method==='POST'&&path.startsWith('/auth/')){
       const ip=clientAddress(req.headers['x-vercel-forwarded-for']);
-      if(!ip)return res.status(503).json({message:'Preview source unavailable'});
+      if(!ip)return res.status(503).json({message:'Request source unavailable'});
       if(!await reserveAuthAttempt({path,email:req.body?.email,ip,key,transaction})){
         res.setHeader('Retry-After','900');return res.status(429).json({message:'Too many attempts. Try again later.'});
       }
     }
     const result = await route({method:req.method,path,body:req.body,authorization:req.headers.authorization,version:req.query.version}, {
       key,compare:bcrypt.compare,query:async(sql,values)=>(await pool.execute({sql,timeout:5000},values))[0],
-      writes:process.env.CAMPUSHUB_PREVIEW_WRITES==='1',
-      emailWrites:process.env.CAMPUSHUB_PREVIEW_EMAIL_WRITES==='1',env:process.env,hash:value=>bcrypt.hash(value,10),mail:brevoMailer(process.env),
+      writes:production||process.env.CAMPUSHUB_PREVIEW_WRITES==='1',
+      emailWrites:production||process.env.CAMPUSHUB_PREVIEW_EMAIL_WRITES==='1',env:process.env,hash:value=>bcrypt.hash(value,10),mail:brevoMailer(process.env),
       transaction
     });
     if(result.status===204)return res.status(204).end();
     return res.status(result.status).json(result.data);
   } catch {
     // Never log credentials, SQL parameter values, JWTs or personal data.
-    return res.status(503).json({message:'Preview service unavailable'});
+    return res.status(503).json({message:'Service temporarily unavailable'});
   }
 }
