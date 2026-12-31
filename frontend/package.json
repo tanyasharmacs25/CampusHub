@@ -1,0 +1,12 @@
+{
+  "name": "campushub-serverless-preview",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "bcryptjs": "3.0.3",
+    "mysql2": "3.27.0"
+  },
+  "scripts": {
+    "postinstall": "node api/_preview-build-test.mjs"
+  }
+}

@@ -2,9 +2,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const $ = id => document.getElementById(id);
 
-    const API = ["localhost", "127.0.0.1"].includes(window.location.hostname)
-        ? "http://localhost:8080/api"
-        : "https://campushub-backend-r6so.onrender.com/api";
+    // Keep the legacy storage namespace so local task metadata and push device IDs survive.
+    const SERVERLESS = !["localhost", "127.0.0.1"].includes(window.location.hostname);
+    const API = SERVERLESS ? "https://campushub-backend-r6so.onrender.com/api" : "http://localhost:8080/api";
 
     const sidebar = $("sidebar");
     const menuToggle = $("menuToggle");
@@ -78,7 +78,7 @@ document.addEventListener("DOMContentLoaded", () => {
     let backendState = "checking";
     const backendStatus = $("backendStatus");
     const backendRetry = $("backendRetry");
-    const BACKEND_WARMUP_MS = 240000;
+    const BACKEND_WARMUP_MS = SERVERLESS ? 25000 : 240000;
     const BACKEND_READY_CACHE_MS = 15000;
     let operationTimer = null;
     let ending = false;
@@ -385,7 +385,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // replay of authentication POSTs. A fresh check is made after idle time.
     function renderBackendStatus() {
         const labels = {
-            checking: ["Starting your workspace…", "Free hosting can take up to four minutes to start. You can enter your details while it connects."],
+            checking: ["Connecting to CampusHub…", SERVERLESS ? "Checking the serverless connection. You can enter your details now." : "Waiting for the local backend to become ready."],
             ready: ["Server ready", "The connection check succeeded. You can sign in now."],
             unavailable: ["Server not ready yet", "The server is taking longer than expected. Select Retry connection to check again."],
             configuration: ["Server connection unavailable", "The health endpoint could not be reached. Check the backend configuration."]
@@ -397,6 +397,14 @@ document.addEventListener("DOMContentLoaded", () => {
         backendRetry.hidden = backendState !== "unavailable" && backendState !== "configuration";
         backendRetry.disabled = authBusy;
         backendStatus.hidden = authBusy || authScreen.hidden;
+    }
+
+    function apiEndpoint(endpoint) {
+        if (!SERVERLESS) return API + endpoint;
+        const [path, query = ""] = endpoint.split("?", 2);
+        const params = new URLSearchParams(query);
+        params.set("route", path);
+        return "/api/candidate?" + params.toString();
     }
 
     function setBackendState(state) {
@@ -420,7 +428,7 @@ document.addEventListener("DOMContentLoaded", () => {
             signal.addEventListener("abort", abort, { once: true });
             const timeout = setTimeout(abort, Math.min(15000, Math.max(1, deadline - Date.now())));
             try {
-                const response = await fetch(API + "/health", {
+                const response = await fetch(apiEndpoint("/health"), {
                     cache: "no-store",
                     credentials: "omit",
                     headers: { Accept: "application/json" },
@@ -446,7 +454,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (!signal.aborted && delay) await new Promise(resolve => setTimeout(resolve, delay));
         }
         if (signal.aborted) throw new DOMException("Request aborted", "AbortError");
-        throw backendUnavailable("The backend is still waking up. Please retry the connection.");
+        throw backendUnavailable("The connection is temporarily unavailable. Please retry.");
     }
 
     function ensureBackendReady(force = false) {
@@ -497,7 +505,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const timeout = setTimeout(
             () => controller.abort(),
-            readinessGated ? BACKEND_WARMUP_MS + 45000 : 180000
+            readinessGated ? BACKEND_WARMUP_MS + 30000 : (SERVERLESS ? 30000 : 180000)
         );
 
         try {
@@ -507,7 +515,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (readinessGated) {
                 if (backendState !== "ready" || Date.now() - backendReadyAt >= BACKEND_READY_CACHE_MS) {
                     $("authLoadingTitle").textContent = "Waiting for the server…";
-                    setAuthMessage("The server is starting. Your request will be sent only when it is ready.");
+                    setAuthMessage("Checking your connection. Your request will be sent once it is ready.");
                 }
                 await ensureBackendReady();
                 if (controller.signal.aborted) throw new DOMException("Request aborted", "AbortError");
@@ -526,7 +534,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 headers.Authorization = "Bearer " + requestToken;
             }
 
-            const response = await fetch(API + endpoint, {
+            const response = await fetch(apiEndpoint(endpoint), {
 
                 method,
                 headers,
@@ -1396,7 +1404,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const abort = new AbortController();
         const timer = setTimeout(() => abort.abort(), 15000);
         try {
-            const response = await fetch(API + "/notifications/push" + path, {
+            const response = await fetch(apiEndpoint("/notifications/push" + path), {
                 method,
                 credentials: "omit",
                 cache: "no-store",

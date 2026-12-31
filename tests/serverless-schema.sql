@@ -1,0 +1,11 @@
+-- Synthetic schema only. The integration runner creates this in its loopback-only disposable database.
+CREATE TABLE users (id BIGINT PRIMARY KEY AUTO_INCREMENT,name VARCHAR(255) NOT NULL,email VARCHAR(255) UNIQUE NOT NULL,password VARCHAR(255) NOT NULL);
+CREATE TABLE tasks (id BIGINT PRIMARY KEY AUTO_INCREMENT,user_id BIGINT NOT NULL,name VARCHAR(255) NOT NULL,completed BOOLEAN NOT NULL,priority VARCHAR(255),category VARCHAR(40),due_date DATE,in_progress BOOLEAN NOT NULL,created_at DATETIME(6),completed_at DATETIME(6),metadata_migrated BOOLEAN NOT NULL,task_version BIGINT NOT NULL);
+CREATE TABLE study_sessions (id BIGINT PRIMARY KEY AUTO_INCREMENT,user_id BIGINT NOT NULL,subject VARCHAR(255),date VARCHAR(255),time VARCHAR(255),duration INT NOT NULL,completed BOOLEAN NOT NULL);
+CREATE TABLE notes (id BIGINT PRIMARY KEY AUTO_INCREMENT,user_id BIGINT NOT NULL UNIQUE,content TEXT);
+CREATE TABLE note_libraries (user_id BIGINT PRIMARY KEY,revision BIGINT NOT NULL DEFAULT 0,library_json LONGTEXT NOT NULL);
+CREATE TABLE email_otps (email VARCHAR(254) PRIMARY KEY,name VARCHAR(100) NOT NULL,password_hash VARCHAR(255) NOT NULL,otp_hash VARCHAR(255) NOT NULL,expires_at DATETIME(6) NOT NULL,last_sent_at DATETIME(6) NOT NULL,attempts INT NOT NULL);
+CREATE TABLE password_resets (user_id BIGINT PRIMARY KEY,token_hash VARCHAR(64),expires_at DATETIME(6),last_sent_at DATETIME(6),window_started_at DATETIME(6),sends_in_window INT NOT NULL,attempts INT NOT NULL);
+CREATE TABLE notification_preferences (user_id BIGINT PRIMARY KEY,task_email_enabled BOOLEAN NOT NULL DEFAULT FALSE,study_email_enabled BOOLEAN NOT NULL DEFAULT FALSE,time_zone VARCHAR(64) NOT NULL,task_reminder_time TIME(6) NOT NULL,study_lead_minutes INT NOT NULL,confirmed_email VARCHAR(254),confirmed_at DATETIME(6),version BIGINT);
+CREATE TABLE notification_email_challenges (user_id BIGINT PRIMARY KEY,email VARCHAR(254) NOT NULL,otp_hash VARCHAR(255),expires_at DATETIME(6),last_sent_at DATETIME(6),window_started_at DATETIME(6),attempts INT NOT NULL DEFAULT 0,sends_in_window INT NOT NULL DEFAULT 0);
+CREATE TABLE browser_push_subscriptions (id VARCHAR(43) PRIMARY KEY,user_id BIGINT NOT NULL,endpoint VARCHAR(2048) NOT NULL,p256dh VARCHAR(128) NOT NULL,auth VARCHAR(64) NOT NULL,created_at DATETIME(6) NOT NULL,version BIGINT,INDEX idx_push_user(user_id));
